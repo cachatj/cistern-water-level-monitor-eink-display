@@ -1,0 +1,341 @@
+---
+title: "Wire and test the outdoor node on USB power"
+sidebarTitle: "Bench wiring"
+description: "Build the USB-powered bench prototype with the JSN-SR04T Echo voltage divider, rain gauge pull-up, SSD1306 OLED, and battery ADC stand-in."
+keywords: ["bench wiring", "JSN-SR04T", "voltage divider", "rain gauge", "SSD1306", "OLED", "breadboard"]
+---
+
+You can wire and validate every outdoor sensor using USB-C power from your computer before the solar cells and boost regulator arrive. Seat the ELEGOO ESP32 in its 30-pin screw-terminal adapter beside an 830-point solderless breadboard, then run jumper wires from the screw terminals to the breadboard.
+
+## Breadboard power rails
+
+Dedicate one pair of breadboard edge strips to `5V` and `GND`, and the opposite pair to `3V3` and `GND`. Join the two `GND` strips together with a short jumper wire.
+
+| Breadboard rail | Connects to ESP32 terminal | Notes |
+| --- | --- | --- |
+| 5 V rail | `VIN` (L15) | Outputs USB 5 V while plugged into your computer |
+| 3.3 V rail | `3V3` (R15) | Output of the ESP32 board's 3.3 V regulator |
+| GND rail | `GND` (L14 or R14) | Bridge both breadboard GND strips together |
+
+## Sensor wiring
+
+<Tabs>
+  <Tab title="JSN-SR04T ultrasonic">
+    Power the ultrasonic board at 5 V and step down its 5 V Echo signal to ~3.33 V before `D18`:
+
+    - **5V** to breadboard 5 V rail
+    - **GND** to breadboard GND rail
+    - **Trig** directly to ESP32 `D5` (R8)
+    - **Echo** through a `1 kOhm` resistor to a breadboard junction, then from that junction to ESP32 `D18` (R7)
+    - From the same junction, wire a **`2.2 kOhm` resistor to GND** and a **`22 kOhm` resistor to GND** in parallel (combined resistance: exactly `2.0 kOhm`)
+
+    <Warning>
+      Do not substitute a single 2.2 kOhm resistor for the bottom leg. At 5.0 to 5.2 V, a 1 kOhm / 2.2 kOhm divider puts 3.44 to 3.57 V on GPIO 18, right against the ESP32's 3.6 V absolute maximum.
+    </Warning>
+  </Tab>
+
+  <Tab title="MISOL rain gauge">
+    Cut off the RJ11 plug from the rain-gauge lead. While manually tipping the bucket, probe the conductors with a multimeter in continuity mode to confirm which pair connects to the reed switch (normally the two center wires).
+
+    - **Switch wire A** to breadboard GND rail
+    - **Switch wire B** to ESP32 `D27` (L10)
+    - **`10 kOhm` pull-up resistor** from `D27` to the breadboard 3.3 V rail
+  </Tab>
+
+  <Tab title="OLED debug display">
+    Wire the 0.96-inch SSD1306 OLED (I2C address `0x3C`) for bench diagnostics only. Remove it before outdoor field deployment to avoid continuous current draw.
+
+    - **VCC** to breadboard 3.3 V rail
+    - **GND** to breadboard GND rail
+    - **SDA** to ESP32 `D21` (R5)
+    - **SCL** to ESP32 `D22` (R2)
+  </Tab>
+
+  <Tab title="Battery divider stand-in">
+    Validate ADC voltage math on the bench using the 5 V rail as a stand-in before connecting lithium cells:
+
+    - Breadboard **5 V rail** through `100 kOhm` to a junction, then to ESP32 `D34` (L4)
+    - From the same junction through `100 kOhm` to the breadboard **GND rail**
+
+    <Warning>
+      Measure the junction voltage with a multimeter before connecting `D34`. It should read 2.4 to 2.5 V and **must be under 3.3 V**. Once connected, firmware computing `analogReadMilliVolts(34) * 2` should report roughly 5.0 V. In the field, move the top of the divider from the 5 V rail to TP4056 `B+`.
+    </Warning>
+  </Tab>
+</Tabs>
+
+## Interactive divider and ultrasonic depth calculator
+
+Test both key bench calculations below using the exact formulas from the hardware design and indoor CrowPanel firmware (`153 cm` empty, `25 cm` full, `1600 gal` capacity, `45 gal/day` assumed usage).
+
+<SensorMathCalculator />
+
+<Visibility for="agents">
+Key bench and calibration formulas:
+- Echo divider: V_pin = V_echo * (R_bottom / (1000 + R_bottom)). With 2.2 kOhm || 22 kOhm = 2000 Ohm and V_echo = 5.0 V, V_pin = 3.33 V. With 2.2 kOhm alone at 5.2 V, V_pin = 3.57 V (unsafe near 3.6 V max).
+- Battery divider: V_pin = V_source * (100000 / 200000) = V_source / 2. Firmware reconstructs battery voltage via `analogReadMilliVolts(34) * 2`. At 4.2 V full Li-ion, V_pin = 2.10 V.
+- Water level math in `src/main.cpp`: `waterDepth = 153.0 - distance`, `percent = clamp((waterDepth / 128.0) * 100, 0, 100)`, `gallons = (percent / 100) * 1600`, `daysRemaining = floor(gallons / 45)`. Readings under 25 cm are inside the JSN-SR04T blind zone and must be discarded.
+</Visibility>
+
+## Bench verification checklist
+
+1. Verify every screw-terminal-to-ESP32 pin pair with continuity mode before powering USB.
+2. Measure the battery-divider midpoint before plugging into `D34` (`< 3.3 V`).
+3. Measure distances to flat targets at least 25 cm away with a tape measure and compare against the JSN-SR04T output.
+4. Tip the rain gauge bucket manually and verify every tip increments the firmware counter once.
+
+export const SensorMathCalculator = () => {
+  const [tab, setTab] = useState("depth");
+  const [distance, setDistance] = useState(65);
+  const [dailyUse, setDailyUse] = useState(45);
+  const [railV, setRailV] = useState(5.0);
+  const [useParallel, setUseParallel] = useState(true);
+  const [battV, setBattV] = useState(4.1);
+
+  const inBlindZone = distance < 25;
+  const waterDepth = 153 - distance;
+  const rawPct = Math.floor((waterDepth / 128) * 100);
+  const pct = Math.max(0, Math.min(100, rawPct));
+  const gallons = Math.floor((pct / 100) * 1600);
+  const daysRem = dailyUse > 0 ? Math.floor(gallons / dailyUse) : 0;
+
+  const rBottom = useParallel ? (2200 * 22000) / (2200 + 22000) : 2200;
+  const echoPinV = railV * (rBottom / (1000 + rBottom));
+  const echoWarning = echoPinV > 3.4;
+  const battPinV = battV / 2;
+
+  const tabBtn = (id, label) => (
+    <button
+      type="button"
+      onClick={() => setTab(id)}
+      style={{
+        padding: "6px 12px",
+        borderRadius: 8,
+        font: "inherit",
+        fontSize: 13,
+        fontWeight: 600,
+        cursor: "pointer",
+        color: "inherit",
+        border:
+          tab === id
+            ? "2px solid #0284C7"
+            : "1px solid rgba(127,127,127,.3)",
+        background:
+          tab === id ? "rgba(2,132,199,.14)" : "transparent",
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div
+      className="not-prose"
+      style={{
+        border: "1px solid rgba(127,127,127,.25)",
+        borderRadius: 12,
+        padding: 16,
+        display: "grid",
+        gap: 14,
+      }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {tabBtn("depth", "Ultrasonic depth to gallons")}
+        {tabBtn("dividers", "Echo and battery voltage dividers")}
+      </div>
+
+      {tab === "depth" ? (
+        <div style={{ display: "grid", gap: 12 }}>
+          <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+            <span>
+              JSN-SR04T measured distance: <strong>{distance} cm</strong>{" "}
+              {inBlindZone ? "(inside < 25 cm blind zone)" : ""}
+            </span>
+            <input
+              type="range"
+              min={15}
+              max={160}
+              step={1}
+              value={distance}
+              onChange={(e) => setDistance(Number(e.target.value))}
+            />
+          </label>
+          <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+            <span>
+              Assumed daily use: <strong>{dailyUse} gal/day</strong>
+            </span>
+            <input
+              type="range"
+              min={15}
+              max={120}
+              step={5}
+              value={dailyUse}
+              onChange={(e) => setDailyUse(Number(e.target.value))}
+            />
+          </label>
+
+          {inBlindZone && (
+            <div
+              style={{
+                padding: 10,
+                borderRadius: 8,
+                fontSize: 13,
+                border: "1px solid #D97706",
+                background: "rgba(217,119,6,.12)",
+              }}
+            >
+              Readings under 25 cm fall inside the JSN-SR04T blind zone and should be discarded by outdoor firmware.
+            </div>
+          )}
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+              gap: 8,
+            }}
+          >
+            {[
+              { label: "Water column", val: `${Math.max(0, waterDepth)} cm` },
+              { label: "Cistern level", val: `${pct}%` },
+              { label: "Estimated volume", val: `${gallons} gal` },
+              { label: "Days remaining", val: daysRem > 0 ? `~${daysRem} days` : "Empty" },
+            ].map((item) => (
+              <div
+                key={item.label}
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  background: "rgba(127,127,127,.07)",
+                  border: "1px solid rgba(127,127,127,.18)",
+                }}
+              >
+                <div style={{ fontSize: 11, opacity: 0.7 }}>{item.label}</div>
+                <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+                  {item.val}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>
+            Formula from src/main.cpp: percent = ((153 - distance) / 128) * 100, capacity = 1600 gal.
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 14 }}>
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 10,
+              background: "rgba(127,127,127,.06)",
+              display: "grid",
+              gap: 10,
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 14 }}>
+              JSN-SR04T Echo divider (GPIO 18)
+            </div>
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              <span>
+                5 V rail voltage (USB or U3V16F5):{" "}
+                <strong>{railV.toFixed(2)} V</strong>
+              </span>
+              <input
+                type="range"
+                min={4.8}
+                max={5.2}
+                step={0.05}
+                value={railV}
+                onChange={(e) => setRailV(Number(e.target.value))}
+              />
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setUseParallel(true)}
+                style={{
+                  padding: "5px 10px",
+                  borderRadius: 6,
+                  font: "inherit",
+                  fontSize: 12,
+                  cursor: "pointer",
+                  color: "inherit",
+                  border: useParallel
+                    ? "2px solid #0284C7"
+                    : "1px solid rgba(127,127,127,.3)",
+                  background: useParallel
+                    ? "rgba(2,132,199,.14)"
+                    : "transparent",
+                }}
+              >
+                2.2 kOhm || 22 kOhm (2.00 kOhm)
+              </button>
+              <button
+                type="button"
+                onClick={() => setUseParallel(false)}
+                style={{
+                  padding: "5px 10px",
+                  borderRadius: 6,
+                  font: "inherit",
+                  fontSize: 12,
+                  cursor: "pointer",
+                  color: "inherit",
+                  border: !useParallel
+                    ? "2px solid #D97706"
+                    : "1px solid rgba(127,127,127,.3)",
+                  background: !useParallel
+                    ? "rgba(217,119,6,.14)"
+                    : "transparent",
+                }}
+              >
+                Single 2.2 kOhm (not recommended)
+              </button>
+            </div>
+            <div style={{ fontSize: 13 }}>
+              Voltage at D18 (GPIO 18):{" "}
+              <strong style={{ color: echoWarning ? "#DC2626" : "#059669" }}>
+                {echoPinV.toFixed(2)} V
+              </strong>{" "}
+              {echoWarning
+                ? "(too close to 3.6 V ESP32 absolute max)"
+                : "(safe within 3.3 V GPIO spec)"}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 10,
+              background: "rgba(127,127,127,.06)",
+              display: "grid",
+              gap: 8,
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 14 }}>
+              Battery ADC divider (100 kOhm / 100 kOhm on GPIO 34)
+            </div>
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              <span>
+                Source voltage (3.0 to 4.2 V battery, or 5.0 V bench stand-in):{" "}
+                <strong>{battV.toFixed(2)} V</strong>
+              </span>
+              <input
+                type="range"
+                min={3.0}
+                max={5.2}
+                step={0.1}
+                value={battV}
+                onChange={(e) => setBattV(Number(e.target.value))}
+              />
+            </label>
+            <div style={{ fontSize: 13 }}>
+              Junction voltage at D34: <strong>{battPinV.toFixed(2)} V</strong>{" "}
+              (reconstructed in firmware via{" "}
+              <code>analogReadMilliVolts(34) * 2</code> ={" "}
+              <strong>{(battPinV * 2).toFixed(2)} V</strong>)
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,196 @@
+---
+title: "Cistern Monitor: solar ESP32 water level and e-ink display"
+sidebarTitle: "Overview"
+description: "Build a solar-powered ESP32 cistern water level and rain monitor that transmits via ESP-NOW to an indoor 5.79-inch e-ink display and Apple Home."
+keywords: ["cistern monitor", "ESP32", "ESP-NOW", "CrowPanel", "e-ink", "HomeSpan", "Apple Home", "JSN-SR04T"]
+---
+
+Cistern Water Level Monitor tracks rainwater storage levels and localized rainfall using a two-node ESP32 architecture. A solar-powered outdoor sensor node measures distance to the water surface and rain-gauge bucket tips, then transmits compact JSON payloads over ESP-NOW to an always-on indoor CrowPanel 5.79-inch e-ink display. The indoor display renders a 7-day trend dashboard, logs CSV history to a microSD card, and publishes sensor values to Apple Home through HomeSpan.
+
+## Why two nodes
+
+Connecting to a Wi-Fi router on every wake cycle drains a battery-powered outdoor sensor quickly, and an ESP32 in deep sleep cannot answer Apple HomeKit queries. Splitting the system into an outdoor publisher and an indoor bridge solves both constraints:
+
+- **Node 1 (Outdoor publisher):** An ELEGOO ESP32 board powered by a 5 W solar panel, a TP4056 charger, two parallel 18650 cells, and a Pololu U3V16F5 5 V step-up regulator. It spends most of its time in deep sleep and transmits readings over **ESP-NOW only**, without ever joining Wi-Fi. During bench testing, a 0.96-inch SSD1306 OLED shows live debug readings.
+- **Node 2 (Indoor subscriber and Wi-Fi bridge):** An ELECROW CrowPanel 5.79-inch E-Paper HMI (ESP32-S3, 272x792 pixels) powered continuously over USB-C. It receives ESP-NOW packets from Node 1, updates the e-ink dashboard, appends records to `/cistern_history.csv` on microSD, stays joined to your 2.4 GHz IoT Wi-Fi network for NTP time sync, and serves HomeKit characteristics through HomeSpan.
+
+## End-to-end data flow
+
+Walk through each stage of a sensor reading from the cistern to the indoor display and Apple Home.
+
+<SystemFlowStepper />
+
+<Visibility for="agents">
+End-to-end data flow stages:
+1. Outdoor sensor wake: The ELEGOO ESP32 wakes on a timer or GPIO 27 ext0 interrupt from the MISOL rain gauge, triggers the JSN-SR04T for 20 microseconds, reads battery voltage via GPIO 34, and counts rain tips in RTC memory.
+2. ESP-NOW transmit: The outdoor node packs `distance`, `battery`, `temp`, and `rain` into JSON and transmits directly over ESP-NOW on the router's fixed 2.4 GHz channel (1, 6, or 11).
+3. Indoor receive and math: The CrowPanel `onDataRecv` callback parses the JSON, converts ultrasonic distance (25 cm full to 153 cm empty) into water percentage and gallons (1600 gal capacity), and computes `RISING`, `FALLING`, or `STABLE` status.
+4. microSD logging and trends: The indoor node appends a timestamped `DataRecord` row to `/cistern_history.csv` on the independent HSPI microSD bus, then reloads the last 7 days of midnight aggregates and rainfall totals.
+5. E-Ink redraw and Apple Home: `drawDashboard` updates the 272x792 monochrome display and hibernates the panel, while HomeSpan updates `HumiditySensor` (water level %), `TemperatureSensor`, and `BatteryService` in Apple Home.
+</Visibility>
+
+## Explore the documentation
+
+<Columns cols={2}>
+  <Card title="Quickstart roadmap" icon="rocket" href="/quickstart">
+    Follow the six-phase build order from USB bench testing to IP67 field deployment.
+  </Card>
+  <Card title="Bill of materials" icon="list-checks" href="/hardware/bill-of-materials">
+    Review every part, arrival test check, and the six electrical design changes.
+  </Card>
+  <Card title="Outdoor node wiring" icon="cpu" href="/outdoor-node/bench-wiring">
+    Wire the ultrasonic voltage divider, rain gauge pull-up, and EPLZON junction board.
+  </Card>
+  <Card title="Indoor e-ink dashboard" icon="monitor" href="/indoor-display/eink-dashboard">
+    Preview the 272x792 CrowPanel layout and flash the PlatformIO firmware.
+  </Card>
+</Columns>
+
+export const SystemFlowStepper = () => {
+  const steps = [
+    {
+      node: "Node 1 · Outdoor ESP32",
+      title: "Measure cistern and rain",
+      detail:
+        "Wakes from deep sleep on a timer or GPIO 27 (ext0) rain-gauge tip. Pulses JSN-SR04T Trig (GPIO 5) for 20 us, reads Echo through a 1 kOhm / 2 kOhm divider on GPIO 18, and samples battery voltage on GPIO 34.",
+      meta: "Power: Solar + 2x parallel 18650 + Pololu U3V16F5 (5 V rail)",
+    },
+    {
+      node: "Radio · Direct ESP-NOW",
+      title: "Send JSON packet",
+      detail:
+        "Packs distance, battery, temp, and rain tips into JSON and transmits straight to the CrowPanel MAC address on your router's fixed 2.4 GHz channel (1, 6, or 11) without joining Wi-Fi.",
+      meta: "Fallback: Scans for router channel if transmission fails",
+    },
+    {
+      node: "Node 2 · CrowPanel ESP32-S3",
+      title: "Compute level and status",
+      detail:
+        "The onDataRecv callback parses JSON with ArduinoJson, maps 153 cm (empty) to 25 cm (full) onto 0-100% and 1600 gal capacity, estimates days remaining at 45 gal/day, and sets RISING, FALLING, or STABLE.",
+      meta: "Wi-Fi stays on 2.4 GHz with NTP sync (EST5EDT)",
+    },
+    {
+      node: "Storage · microSD (HSPI)",
+      title: "Log CSV and reload trends",
+      detail:
+        "Appends a 7-column record to /cistern_history.csv on an independent HSPI bus, then parses the last 7 days of midnight aggregates and daily rainfall totals to build the trend chart and weather icons.",
+      meta: "File: /cistern_history.csv (UNIX epoch timestamped)",
+    },
+    {
+      node: "Output · E-Ink & HomeKit",
+      title: "Refresh display and Apple Home",
+      detail:
+        "Renders the 3-panel 272x792 monochrome dashboard via GxEPD2 and hibernates the panel. Updates HomeSpan HumiditySensor (water %), TemperatureSensor, and BatteryService (low alert below 20%).",
+      meta: "Panel: GxEPD2_579_GDEY0579T93 · Bridge: HomeSpan",
+    },
+  ];
+  const [active, setActive] = useState(0);
+  const btnStyle = {
+    padding: "6px 14px",
+    borderRadius: 8,
+    border: "1px solid rgba(127,127,127,.35)",
+    background: "transparent",
+    color: "inherit",
+    font: "inherit",
+    fontSize: 13,
+    cursor: "pointer",
+  };
+  return (
+    <div
+      className="not-prose"
+      style={{
+        border: "1px solid rgba(127,127,127,.25)",
+        borderRadius: 12,
+        padding: 16,
+        display: "grid",
+        gap: 14,
+      }}
+    >
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+          gap: 8,
+        }}
+      >
+        {steps.map((step, i) => (
+          <button
+            key={step.title}
+            type="button"
+            onClick={() => setActive(i)}
+            style={{
+              textAlign: "left",
+              padding: 10,
+              borderRadius: 8,
+              font: "inherit",
+              color: "inherit",
+              cursor: "pointer",
+              minWidth: 0,
+              border:
+                i === active
+                  ? "2px solid #0284C7"
+                  : "1px solid rgba(127,127,127,.25)",
+              background:
+                i === active ? "rgba(2,132,199,.12)" : "rgba(127,127,127,.04)",
+              opacity: i > active ? 0.65 : 1,
+            }}
+          >
+            <div style={{ fontSize: 11, opacity: 0.7 }}>Step {i + 1}</div>
+            <div style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>
+              {step.title}
+            </div>
+          </button>
+        ))}
+      </div>
+      <div
+        style={{
+          padding: 14,
+          borderRadius: 10,
+          background: "rgba(127,127,127,.06)",
+          border: "1px solid rgba(127,127,127,.18)",
+        }}
+      >
+        <div
+          style={{
+            fontSize: 12,
+            fontWeight: 600,
+            color: "#0284C7",
+            marginBottom: 4,
+          }}
+        >
+          {steps[active].node}
+        </div>
+        <div style={{ fontSize: 14, lineHeight: 1.55 }}>
+          {steps[active].detail}
+        </div>
+        <div style={{ fontSize: 12, opacity: 0.75, marginTop: 8 }}>
+          {steps[active].meta}
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <button
+          type="button"
+          style={{ ...btnStyle, opacity: active === 0 ? 0.45 : 1 }}
+          disabled={active === 0}
+          onClick={() => setActive(active - 1)}
+        >
+          Back
+        </button>
+        <button
+          type="button"
+          style={{
+            ...btnStyle,
+            opacity: active === steps.length - 1 ? 0.45 : 1,
+          }}
+          disabled={active === steps.length - 1}
+          onClick={() => setActive(active + 1)}
+        >
+          Next
+        </button>
+        <span style={{ fontSize: 12, opacity: 0.7, marginLeft: "auto" }}>
+          Stage {active + 1} of {steps.length}
+        </span>
+      </div>
+    </div>
+  );
+};

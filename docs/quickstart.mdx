@@ -1,0 +1,66 @@
+---
+title: "Build and verify the cistern monitor"
+sidebarTitle: "Quickstart"
+description: "Follow the six-stage bring-up workflow to bench-test sensors, pair ESP-NOW, validate the solar power stage, solder the junction board, and deploy."
+keywords: ["quickstart", "setup", "bench test", "deployment", "ESP-NOW", "PlatformIO"]
+---
+
+Bringing up the Cistern Water Level Monitor in stages lets you verify every sensor, radio link, and power rail before sealing hardware inside the outdoor enclosure. Start with USB power on your workbench, confirm ESP-NOW delivery to the indoor CrowPanel display, validate the 18650 and 5 V boost stage separately, and finish with permanent soldering and weatherproofing.
+
+<Warning>
+  Never connect the JSN-SR04T Echo pin directly to ESP32 GPIO 18, and never connect an untested battery holder or boost regulator to the ESP32. Verify voltage levels with a multimeter at every checkpoint below.
+</Warning>
+
+## Six-stage bring-up workflow
+
+<Steps>
+  <Step title="Verify sensors on USB bench power">
+    Power the outdoor ELEGOO ESP32 over USB-C while seated in its 30-pin screw-terminal adapter.
+
+    1. Set your multimeter to continuity mode and verify each terminal you will use (`D5`, `D18`, `D27`, `D34`, `VIN`, `3V3`, `GND`) beeps against its matching pin on the ESP32 header.
+    2. Build the [USB bench wiring](/outdoor-node/bench-wiring) on an 830-point breadboard, including the 1 kOhm / 2 kOhm Echo divider (`2.2 kOhm` in parallel with `22 kOhm`), the 10 kOhm rain-gauge pull-up on `D27`, and the 100 kOhm / 100 kOhm battery divider stand-in.
+    3. Measure the battery-divider junction before attaching `D34`. It must read approximately 2.4 to 2.5 V and stay below 3.3 V.
+    4. Compare JSN-SR04T readings against a tape measure for targets at least 25 cm away, and count manual rain-gauge tips against firmware logs.
+  </Step>
+
+  <Step title="Configure your router and ESP-NOW link">
+    Lock your 2.4 GHz IoT Wi-Fi channel and pair the two nodes using the [ESP-NOW and Wi-Fi guide](/connectivity/esp-now-and-wifi).
+
+    1. Set your router's 2.4 GHz Wi-Fi channel to a fixed value: **1**, **6**, or **11** (not Auto).
+    2. Flash the indoor CrowPanel ESP32-S3 using the [firmware setup guide](/indoor-display/firmware-setup) so it joins Wi-Fi and prints its channel and MAC address over serial (`115200` baud).
+    3. Enter the channel and CrowPanel MAC address in the outdoor node's untracked `include/secrets.h` file.
+    4. Confirm incoming JSON packets appear in the CrowPanel serial monitor and update the e-ink dashboard.
+  </Step>
+
+  <Step title="Bench-test the solar and 5 V boost power stage">
+    Before connecting the ESP32 to battery power, verify each stage with a multimeter:
+
+    - **Parallel 18650 holder:** Measure each cell first to verify they are within ~0.1 V of each other. With both cells installed, the holder leads must read **at most 4.2 V**. A series-wired holder reads 7 to 8.4 V and destroys the TP4056.
+    - **Solar panel:** Check open-circuit voltage in full sun and confirm it stays **at most 6.0 V** (the TP4056 absolute maximum is 6.5 V).
+    - **Pololu U3V16F5 regulator:** Solder header pins first and double-check VIN/GND polarity (there is no reverse-polarity protection). With 3.7 to 4.2 V on VIN and no load, VOUT must read **4.8 to 5.2 V**.
+    - **Deep-sleep current:** Connect the ESP32 and measure current in series with the battery. Expect roughly 15 to 20 mA asleep with the dev-board regulator, power LED, and JSN-SR04T idle draw.
+  </Step>
+
+  <Step title="Solder the EPLZON junction board">
+    Keep the ESP32 in its screw-terminal adapter and mount the TP4056 and Pololu U3V16F5 directly on the enclosure plate. Build a single EPLZON 2.0" x 1.5" solderable mini breadboard to hold all six resistors, one ground bridge, and shared 5 V, 3.3 V, and GND rails. Follow the hole-by-hole map in [Field power and assembly](/outdoor-node/field-power-assembly).
+  </Step>
+
+  <Step title="Mount the ultrasonic transducer">
+    Mount the JSN-SR04T waterproof probe pointing straight down toward the water surface, clear of cistern walls and inlet pipes. Keep the transducer at least **25 cm above the highest (overflow) water level** so the water surface never enters the sensor's 21 to 25 cm blind zone.
+  </Step>
+
+  <Step title="Weatherproof the outdoor enclosure">
+    Drill three 1/2-inch (12.5 mm) holes in the RTHIEAI IP67 junction box for the PG7 nylon cable glands (solar panel cable, ultrasonic probe cable, and rain-gauge cable). Mount the ESP32 screw-terminal adapter, junction board, TP4056, U3V16F5, and parallel 18650 holder on the internal mounting plate, then seal all cable gland entries with silicone sealant.
+  </Step>
+</Steps>
+
+## Next steps
+
+<Columns cols={2}>
+  <Card title="Check the bill of materials" icon="package" href="/hardware/bill-of-materials">
+    Verify quantities, part notes, and design changes before ordering or wiring.
+  </Card>
+  <Card title="Explore the outdoor pin map" icon="cable" href="/outdoor-node/pin-map">
+    Look up every ELEGOO board label, GPIO number, and screw-terminal position.
+  </Card>
+</Columns>

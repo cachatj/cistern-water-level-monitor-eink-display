@@ -1,0 +1,455 @@
+---
+title: "Solar power stage, junction board, and enclosure"
+sidebarTitle: "Field power and assembly"
+description: "Wire the solar TP4056 and Pololu U3V16F5 5 V boost pipeline, solder the EPLZON 17x10 junction board, and seal the IP67 outdoor enclosure."
+keywords: ["solar", "TP4056", "18650", "Pololu U3V16F5", "EPLZON", "junction board", "IP67", "PG7"]
+---
+
+Moving the outdoor node from USB bench testing to field operation adds a solar charging stage, two parallel 18650 Li-ion cells, a regulated 5 V step-up converter, and a single soldered EPLZON mini breadboard that consolidates every resistor and power rail inside an IP67 enclosure.
+
+## Field power pipeline
+
+Wire the power stages in this exact sequence:
+
+1. **Solar panel to TP4056:** Cut the USB plug off the EverExceed 5 W solar panel cable so it fits through a PG7 cable gland. Confirm polarity with a multimeter (normally red = `+`, black = `-`), insulate any unused data wires, and solder Solar `+` to TP4056 `IN+` and Solar `-` to TP4056 `IN-` using the solder pads beside the USB-C port.
+2. **TP4056 to 18650 cells:** Connect TP4056 `B+` and `B-` to the parallel 2-slot 18650 holder.
+3. **TP4056 output to boost regulator:** Connect TP4056 `OUT+` to Pololu U3V16F5 `VIN`, and TP4056 `OUT-` to U3V16F5 `GND`.
+4. **Boost regulator to 5 V rail:** Connect U3V16F5 `VOUT` to the junction board's 5 V rail, which powers both ESP32 `VIN` and JSN-SR04T `5V`.
+5. **Common ground and battery telemetry:** Tie all grounds together on the junction board. Move the top of the 100 kOhm / 100 kOhm battery divider to TP4056 `B+` (`4.2 V` max produces `2.1 V` at `D34`). Sensor wiring stays identical to the [bench test](/outdoor-node/bench-wiring) without the OLED.
+
+<Warning>
+  Verify three measurements before connecting the ESP32: parallel holder leads must read `<= 4.2 V` with both cells inserted, solar open-circuit voltage in full sun must read `<= 6.0 V` (TP4056 absolute max is `6.5 V`), and unloaded U3V16F5 `VOUT` must read `4.8 to 5.2 V`. The U3V16F5 has no reverse-polarity protection.
+</Warning>
+
+## Power budget estimate
+
+During deep sleep, the ELEGOO dev board's AMS1117 regulator, its onboard power LED, and the JSN-SR04T (~5 mA idle) remain powered. Expect roughly **15 to 20 mA** of battery draw while asleep rather than microamps. Two parallel 18650 cells (~5 to 6 Ah combined capacity) provide approximately **10 to 15 days of autonomy** with no sunlight, while the 5 W solar panel recharges the pack on sunny days. Verify actual sleep current on the bench with your multimeter in series with the battery.
+
+## EPLZON junction board assembly
+
+Keep the ESP32 on its screw-terminal adapter and mount the TP4056 and Pololu U3V16F5 directly onto the enclosure's mounting plate. One EPLZON 2.0" x 1.5" solderable mini breadboard (17 columns, rows `A` through `J`) holds all six resistors, one ground jumper, and the shared 5 V, 3.3 V, and GND rails.
+
+On EPLZON boards, holes `A` through `E` in each numbered column are tied together as one 5-hole strip, and holes `F` through `J` form a separate 5-hole strip. Before soldering, verify with continuity mode that two holes in the same 5-hole strip beep. Hold the board component-side up with **column 1 on the left** and **row J at the top**.
+
+### Interactive junction board layout
+
+Click any strip or component below to inspect its exact holes, resistor color bands, and connected wire destinations on the 17x10 grid.
+
+<JunctionBoardExplorer />
+
+### Resistors and jumper wire
+
+Solder the six 1% metal-film resistors flat with their legs spaced 4 holes apart, plus one jumper joining the two GND strips on column 9:
+
+| Part | Holes | Color bands (1% metal film) |
+| --- | --- | --- |
+| R1 (1 kOhm) | `1A` to `5A` | brown, black, black, brown, brown |
+| R2a (2.2 kOhm) | `5B` to `9B` | red, red, black, brown, brown |
+| R2b (22 kOhm) | `5C` to `9C` | red, red, black, red, brown |
+| R3 (10 kOhm) | `13A` to `17A` | brown, black, black, red, brown |
+| R4 (100 kOhm) | `1J` to `5J` | brown, black, black, orange, brown |
+| R5 (100 kOhm) | `5I` to `9I` | brown, black, black, orange, brown |
+| Jumper wire | `9E` to `9F` | Joins lower and upper GND strips on column 9 |
+
+### Junction board wire connections
+
+Use **red** wire for 5 V, **orange** for 3.3 V, and **black** for GND so strips remain easy to identify inside the enclosure.
+
+| Strip | Hole | Connects to |
+| --- | --- | --- |
+| 5V | `13F` | U3V16F5 `VOUT` |
+| 5V | `13G` | ESP32 `VIN` terminal |
+| 5V | `13H` | JSN-SR04T `5V` |
+| 3V3 | `17C` | ESP32 `3V3` terminal |
+| GND | `9J` | TP4056 `OUT-` |
+| GND | `9H` | U3V16F5 `GND` |
+| GND | `9G` | ESP32 `GND` terminal |
+| GND | `9D` | JSN-SR04T `GND` |
+| GND | `9A` | Rain gauge wire A |
+| B+ | `1H` | TP4056 `B+` (second wire on that pad) |
+| Battery | `5G` | ESP32 `D34` terminal |
+| Echo in | `1C` | JSN-SR04T `Echo` |
+| Echo | `5D` | ESP32 `D18` terminal |
+| Rain | `13E` | Rain gauge wire B |
+| Rain | `13D` | ESP32 `D27` terminal |
+
+### Direct connections (bypassing the junction board)
+
+Wire these four links directly between their respective modules:
+
+- JSN-SR04T `Trig` to ESP32 `D5` terminal
+- TP4056 `OUT+` to U3V16F5 `VIN`
+- Solar panel leads to TP4056 `IN+` / `IN-`
+- Parallel 18650 cell holder to TP4056 `B+` / `B-`
+
+<Note>
+  The original README references a static diagram file named `junction-board-layout.png`, which is not currently committed in this repository. Use the interactive explorer and hole tables above as the authoritative soldering map.
+</Note>
+
+## Transducer mounting and weatherproofing
+
+<Steps>
+  <Step title="Position the JSN-SR04T ultrasonic probe">
+    Mount the waterproof transducer at least **25 cm above the highest (overflow) water level**, pointing straight down and clear of cistern walls or pipes.
+  </Step>
+  <Step title="Drill cable gland entries">
+    Drill three 1/2-inch (12.5 mm) holes in the RTHIEAI IP67 junction box for the PG7 nylon cable glands carrying the solar panel, ultrasonic probe, and rain-gauge cables.
+  </Step>
+  <Step title="Mount and seal">
+    Secure the ESP32 screw-terminal adapter, EPLZON junction board, TP4056, Pololu U3V16F5, and 18650 holder to the internal mounting plate. Seal all cable gland entries with silicone sealant before closing the hinged lid.
+  </Step>
+</Steps>
+
+export const JunctionBoardExplorer = () => {
+  const groups = [
+    {
+      id: "echo",
+      name: "Echo voltage divider",
+      color: "#0284C7",
+      summary:
+        "Steps 5 V JSN-SR04T Echo (1C) through R1 1 kOhm (1A-5A) to the ESP32 D18 output strip (5D), shunted to GND by R2a 2.2 kOhm (5B-9B) and R2b 22 kOhm (5C-9C) in parallel.",
+      components: [
+        { label: "R1 1k", c1: 1, r1: "A", c2: 5, r2: "A", detail: "1A-5A · brown black black brown brown" },
+        { label: "R2a 2.2k", c1: 5, r1: "B", c2: 9, r2: "B", detail: "5B-9B · red red black brown brown" },
+        { label: "R2b 22k", c1: 5, r1: "C", c2: 9, r2: "C", detail: "5C-9C · red red black red brown" },
+      ],
+      wires: [
+        { col: 1, row: "C", label: "JSN-SR04T Echo" },
+        { col: 5, row: "D", label: "ESP32 D18" },
+      ],
+    },
+    {
+      id: "battery",
+      name: "Battery ADC divider",
+      color: "#7C3AED",
+      summary:
+        "Divides TP4056 B+ (1H) by 2 using R4 100 kOhm (1J-5J) and R5 100 kOhm (5I-9I) into ESP32 D34 (5G), keeping 4.2 V battery voltage at 2.1 V on the ADC pin.",
+      components: [
+        { label: "R4 100k", c1: 1, r1: "J", c2: 5, r2: "J", detail: "1J-5J · brown black black orange brown" },
+        { label: "R5 100k", c1: 5, r1: "I", c2: 9, r2: "I", detail: "5I-9I · brown black black orange brown" },
+      ],
+      wires: [
+        { col: 1, row: "H", label: "TP4056 B+" },
+        { col: 5, row: "G", label: "ESP32 D34" },
+      ],
+    },
+    {
+      id: "rain",
+      name: "Rain gauge and 3.3 V pull-up",
+      color: "#EA580C",
+      summary:
+        "Pulls the rain gauge strip (13D ESP32 D27, 13E rain wire B) up to ESP32 3V3 (17C) via R3 10 kOhm (13A-17A).",
+      components: [
+        { label: "R3 10k", c1: 13, r1: "A", c2: 17, r2: "A", detail: "13A-17A · brown black black red brown" },
+      ],
+      wires: [
+        { col: 13, row: "E", label: "Rain wire B" },
+        { col: 13, row: "D", label: "ESP32 D27" },
+        { col: 17, row: "C", label: "ESP32 3V3" },
+      ],
+    },
+    {
+      id: "rail5v",
+      name: "Shared 5 V rail",
+      color: "#DC2626",
+      summary:
+        "Column 13 upper strip (F-J) distributes regulated 5 V from U3V16F5 VOUT (13F) to ESP32 VIN (13G) and JSN-SR04T 5V (13H). Use red wire.",
+      components: [],
+      wires: [
+        { col: 13, row: "F", label: "U3V16F5 VOUT" },
+        { col: 13, row: "G", label: "ESP32 VIN" },
+        { col: 13, row: "H", label: "JSN-SR04T 5V" },
+      ],
+    },
+    {
+      id: "gnd",
+      name: "Common GND bus",
+      color: "#475569",
+      summary:
+        "Column 9 spans both halves via a jumper wire from 9E to 9F, tying TP4056 OUT- (9J), U3V16F5 GND (9H), ESP32 GND (9G), JSN-SR04T GND (9D), and rain wire A (9A). Use black wire.",
+      components: [
+        { label: "GND jumper", c1: 9, r1: "E", c2: 9, r2: "F", detail: "9E-9F · Joins upper and lower GND strips" },
+      ],
+      wires: [
+        { col: 9, row: "J", label: "TP4056 OUT-" },
+        { col: 9, row: "H", label: "U3V16F5 GND" },
+        { col: 9, row: "G", label: "ESP32 GND" },
+        { col: 9, row: "D", label: "JSN-SR04T GND" },
+        { col: 9, row: "A", label: "Rain wire A" },
+      ],
+    },
+  ];
+
+  const [selectedId, setSelectedId] = useState("all");
+  const rowsTop = ["J", "I", "H", "G", "F"];
+  const rowsBot = ["E", "D", "C", "B", "A"];
+  const allRows = [...rowsTop, ...rowsBot];
+
+  const rowY = (r) => {
+    const idx = allRows.indexOf(r);
+    return idx < 5 ? 36 + idx * 18 : 36 + idx * 18 + 18;
+  };
+  const colX = (c) => 34 + (c - 1) * 28;
+
+  const activeGroups =
+    selectedId === "all" ? groups : groups.filter((g) => g.id === selectedId);
+  const selectedGroup = groups.find((g) => g.id === selectedId);
+
+  return (
+    <div
+      className="not-prose"
+      style={{
+        border: "1px solid rgba(127,127,127,.25)",
+        borderRadius: 12,
+        padding: 16,
+        display: "grid",
+        gap: 12,
+      }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        <button
+          type="button"
+          onClick={() => setSelectedId("all")}
+          style={{
+            padding: "5px 10px",
+            borderRadius: 8,
+            font: "inherit",
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: "pointer",
+            color: "inherit",
+            border:
+              selectedId === "all"
+                ? "2px solid #0284C7"
+                : "1px solid rgba(127,127,127,.3)",
+            background:
+              selectedId === "all" ? "rgba(2,132,199,.14)" : "transparent",
+          }}
+        >
+          All circuits
+        </button>
+        {groups.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            onClick={() => setSelectedId(g.id)}
+            style={{
+              padding: "5px 10px",
+              borderRadius: 8,
+              font: "inherit",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: "pointer",
+              color: "inherit",
+              border:
+                selectedId === g.id
+                  ? `2px solid ${g.color}`
+                  : "1px solid rgba(127,127,127,.3)",
+              background:
+                selectedId === g.id ? `${g.color}22` : "transparent",
+            }}
+          >
+            {g.name}
+          </button>
+        ))}
+      </div>
+
+      <svg
+        viewBox="0 0 510 250"
+        style={{
+          width: "100%",
+          display: "block",
+          borderRadius: 10,
+          background: "#0F172A",
+        }}
+      >
+        {/* Board outline */}
+        <rect
+          x="8"
+          y="8"
+          width="494"
+          height="234"
+          rx="10"
+          fill="#1E293B"
+          stroke="#475569"
+          strokeWidth="1.5"
+        />
+        {/* Center channel */}
+        <line
+          x1="24"
+          y1="126"
+          x2="492"
+          y2="126"
+          stroke="#334155"
+          strokeWidth="4"
+          strokeDasharray="6 4"
+        />
+
+        {/* Column numbers */}
+        {Array.from({ length: 17 }, (_, i) => i + 1).map((c) => (
+          <text
+            key={`col-${c}`}
+            x={colX(c)}
+            y="22"
+            textAnchor="middle"
+            fontSize="9"
+            fill="#94A3B8"
+          >
+            {c}
+          </text>
+        ))}
+
+        {/* Row labels */}
+        {allRows.map((r) => (
+          <text
+            key={`row-${r}`}
+            x="16"
+            y={rowY(r) + 3}
+            textAnchor="middle"
+            fontSize="9"
+            fill="#94A3B8"
+          >
+            {r}
+          </text>
+        ))}
+
+        {/* 5-hole strip background highlights for active columns */}
+        {[1, 5, 9, 13, 17].map((c) => (
+          <g key={`strip-${c}`}>
+            <rect
+              x={colX(c) - 6}
+              y={rowY("J") - 6}
+              width="12"
+              height={rowY("F") - rowY("J") + 12}
+              rx="4"
+              fill="rgba(148,163,184,0.12)"
+            />
+            <rect
+              x={colX(c) - 6}
+              y={rowY("E") - 6}
+              width="12"
+              height={rowY("A") - rowY("E") + 12}
+              rx="4"
+              fill="rgba(148,163,184,0.12)"
+            />
+          </g>
+        ))}
+
+        {/* Grid holes */}
+        {Array.from({ length: 17 }, (_, ci) => ci + 1).map((c) =>
+          allRows.map((r) => (
+            <circle
+              key={`h-${c}-${r}`}
+              cx={colX(c)}
+              cy={rowY(r)}
+              r="2.4"
+              fill="#0F172A"
+              stroke="#64748B"
+              strokeWidth="0.8"
+            />
+          ))
+        )}
+
+        {/* Active components and wires */}
+        {groups.map((g) => {
+          const isLit = selectedId === "all" || selectedId === g.id;
+          const opacity = isLit ? 1 : 0.16;
+          return (
+            <g key={g.id} opacity={opacity}>
+              {g.components.map((comp) => {
+                const x1 = colX(comp.c1);
+                const y1 = rowY(comp.r1);
+                const x2 = colX(comp.c2);
+                const y2 = rowY(comp.r2);
+                const mx = (x1 + x2) / 2;
+                const my = (y1 + y2) / 2;
+                return (
+                  <g key={comp.label}>
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke={g.color}
+                      strokeWidth="3.5"
+                      strokeLinecap="round"
+                    />
+                    <circle cx={x1} cy={y1} r="4" fill={g.color} />
+                    <circle cx={x2} cy={y2} r="4" fill={g.color} />
+                    <rect
+                      x={mx - 24}
+                      y={my - 7}
+                      width="48"
+                      height="14"
+                      rx="4"
+                      fill="#0F172A"
+                      stroke={g.color}
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={mx}
+                      y={my + 3}
+                      textAnchor="middle"
+                      fontSize="8"
+                      fontWeight="700"
+                      fill="#F8FAFC"
+                    >
+                      {comp.label}
+                    </text>
+                  </g>
+                );
+              })}
+              {g.wires.map((w) => (
+                <g key={`${w.col}${w.row}`}>
+                  <circle
+                    cx={colX(w.col)}
+                    cy={rowY(w.row)}
+                    r="5"
+                    fill={g.color}
+                    stroke="#F8FAFC"
+                    strokeWidth="1.2"
+                  />
+                </g>
+              ))}
+            </g>
+          );
+        })}
+      </svg>
+
+      <div
+        style={{
+          padding: 12,
+          borderRadius: 10,
+          background: "rgba(127,127,127,.06)",
+          border: "1px solid rgba(127,127,127,.2)",
+          fontSize: 13,
+          display: "grid",
+          gap: 6,
+        }}
+      >
+        {selectedGroup ? (
+          <>
+            <div style={{ fontWeight: 700, color: selectedGroup.color }}>
+              {selectedGroup.name}
+            </div>
+            <div>{selectedGroup.summary}</div>
+            {selectedGroup.components.length > 0 && (
+              <div style={{ fontSize: 12, opacity: 0.85 }}>
+                <strong>Parts:</strong>{" "}
+                {selectedGroup.components.map((c) => `${c.label} (${c.detail})`).join(" | ")}
+              </div>
+            )}
+            <div style={{ fontSize: 12, opacity: 0.85 }}>
+              <strong>Wire holes:</strong>{" "}
+              {selectedGroup.wires.map((w) => `${w.col}${w.row} -> ${w.label}`).join(" | ")}
+            </div>
+          </>
+        ) : (
+          <div>
+            Showing all 6 resistors, the 9E-9F GND jumper, and all 15 wire landing holes across columns 1, 5, 9, 13, and 17. Select a circuit filter above to isolate its holes and color bands.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,83 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "maple",
+  "name": "Cistern Monitor",
+  "description": "Hardware build, wiring, firmware, and Apple Home documentation for the two-node ESP32 Cistern Water Level Monitor and 5.79-inch E-Ink Display.",
+  "colors": {
+    "primary": "#0369A1",
+    "light": "#38BDF8",
+    "dark": "#0369A1"
+  },
+  "favicon": "/favicon.svg",
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "icons": {
+    "library": "lucide"
+  },
+  "navbar": {
+    "links": [
+      {
+        "type": "github",
+        "href": "https://github.com/cachatj/cistern-water-level-monitor-eink-display"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Quickstart",
+      "href": "/quickstart"
+    }
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get started",
+        "icon": "droplets",
+        "pages": [
+          "index",
+          "quickstart",
+          "hardware/bill-of-materials"
+        ]
+      },
+      {
+        "group": "Outdoor node",
+        "icon": "sun",
+        "pages": [
+          "outdoor-node/pin-map",
+          "outdoor-node/bench-wiring",
+          "outdoor-node/field-power-assembly"
+        ]
+      },
+      {
+        "group": "Indoor display",
+        "icon": "monitor",
+        "pages": [
+          "indoor-display/firmware-setup",
+          "indoor-display/eink-dashboard"
+        ]
+      },
+      {
+        "group": "Connectivity and data",
+        "icon": "radio",
+        "pages": [
+          "connectivity/esp-now-and-wifi",
+          "connectivity/apple-home-and-logging"
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/cachatj/cistern-water-level-monitor-eink-display"
+    }
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude"
+    ]
+  }
+}

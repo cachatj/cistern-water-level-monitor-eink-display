@@ -1,0 +1,57 @@
+---
+title: "Configure ESP-NOW pairing and JSON telemetry"
+sidebarTitle: "ESP-NOW and Wi-Fi"
+description: "Lock your 2.4 GHz Wi-Fi channel, pair the outdoor ESP32 with the CrowPanel MAC address, and match the ESP-NOW JSON payload schema."
+keywords: ["ESP-NOW", "Wi-Fi", "channel", "MAC address", "JSON", "ArduinoJson", "telemetry"]
+---
+
+Only the indoor CrowPanel joins your home Wi-Fi network. The outdoor ESP32 communicates with the CrowPanel over ESP-NOW, a direct peer-to-peer radio link that avoids router association delays and preserves battery life during deep sleep cycles.
+
+## Network requirements
+
+Configure your router and firmware to satisfy five link rules:
+
+1. **2.4 GHz band required:** ESP32 radios support 2.4 GHz only. Your IoT SSID must broadcast on 2.4 GHz (a shared dual-band SSID that includes 2.4 GHz works).
+2. **Fixed Wi-Fi channel (1, 6, or 11):** Disable automatic channel selection on your router's 2.4 GHz radio and lock it to channel **1**, **6**, or **11**. While joined to Wi-Fi, the CrowPanel radio stays locked to the router's channel, and ESP-NOW packets only arrive when the outdoor sender transmits on that same channel.
+3. **Outdoor channel-scan recovery:** If an ESP-NOW transmission fails (for example, after a router change), the outdoor node scans for the IoT SSID to discover the new channel without joining the network.
+4. **CrowPanel MAC pairing:** When the CrowPanel boots and joins Wi-Fi, record its MAC address and configure it as the ESP-NOW peer address in the outdoor node's `include/secrets.h`.
+5. **Disable Wi-Fi power saving on the receiver:** Call `WiFi.setSleep(false)` on the USB-powered CrowPanel so its radio does not sleep between beacons and drop incoming ESP-NOW packets.
+
+## Keeping credentials out of version control
+
+Store your Wi-Fi SSID, Wi-Fi password, fixed 2.4 GHz channel, and CrowPanel MAC address in `include/secrets.h` in each node's repository, add `include/secrets.h` to `.gitignore`, and commit an `include/secrets.example.h` with placeholder values.
+
+## ESP-NOW JSON payload contract
+
+The indoor CrowPanel's `onDataRecv()` callback in `src/main.cpp` deserializes incoming ESP-NOW messages with `ArduinoJson` (`JsonDocument`). The payload must be a flat UTF-8 JSON object containing these fields:
+
+```json Example ESP-NOW telemetry payload
+{
+  "distance": 64.5,
+  "battery": 88,
+  "temp": 14.2,
+  "rain": 3
+}
+```
+
+### Field definitions
+
+| Key | Type | Default if omitted | How the indoor CrowPanel processes it |
+| --- | --- | --- | --- |
+| `distance` | float | `-1.0` | Water surface distance in centimeters from the JSN-SR04T. Packets with `distance < 0.0` are skipped. Mapped from `153.0 cm` (0%) to `25.0 cm` (100%) against a `1600 gal` tank capacity. |
+| `battery` | float / int | `-1.0` | Outdoor battery percentage cast to `int`, displayed in the e-ink footer and published to Apple Home `BatteryService` (triggers low-battery alert below `20%`). |
+| `temp` | float | `-127.0` | Optional cistern temperature in Celsius (for DS18B20 telemetry). Published to Apple Home `TemperatureSensor` only when `temp > -100.0`. |
+| `rain` | int | `0` | Tipping-bucket rain tips for the reporting interval. Stored in `/cistern_history.csv` and summed per day for the 7-day chart and weather icons. |
+
+<Note>
+  The outdoor ESP32 firmware is maintained in a separate repository from this indoor CrowPanel project. Any outdoor firmware that publishes the JSON schema above on the CrowPanel's Wi-Fi channel and MAC address works with `src/main.cpp`.
+</Note>
+
+## Outdoor node firmware requirements
+
+When building or updating the outdoor ESP32 publisher firmware (`esp_now.h`, `esp_wifi.h`, `ArduinoJson`, and bench-only `Adafruit_SSD1306` + `Adafruit_GFX`), follow these hardware-specific rules:
+
+- **JSN-SR04T ultrasonic timing:** Hold `Trig` (GPIO 5) `HIGH` for **20 us** (longer than the standard HC-SR04's 10 us pulse) and discard readings under **~25 cm** (sensor blind zone).
+- **Rain gauge deep-sleep wake (`GPIO 27`):** Configure `ext0` wake on GPIO 27 going `LOW` and increment a counter stored in `RTC_DATA_ATTR` memory. Before re-entering deep sleep, wait until GPIO 27 returns `HIGH`, because each reed-switch closure lasts hundreds of milliseconds and would immediately re-trigger wake.
+- **Battery ADC reading (`GPIO 34`):** Compute battery millivolts using `analogReadMilliVolts(34) * 2` to account for the 100 kOhm / 100 kOhm divider on TP4056 `B+`.
+- **Rainfall calibration:** The MISOL vendor specification is **0.3 mm per tip**, while `loadTrendDataFromSD()` in `src/main.cpp` currently multiplies `dailyRainTips` by **0.2794 mm per tip** (0.011 inches). Pour a measured volume of water through your gauge to calibrate the exact factor and keep both nodes consistent.
