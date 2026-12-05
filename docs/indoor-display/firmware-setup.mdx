@@ -59,10 +59,10 @@ lib_deps =
 Before building and flashing `src/main.cpp`, review these three configuration areas:
 
 <Warning>
-  Keep Wi-Fi credentials out of Git. Copy the committed `include/secrets.example.h` template to `include/secrets.h`, which `.gitignore` already excludes, and put your network SSID and password there instead of hardcoding credentials in `src/main.cpp`.
+  Create `include/secrets.h` before you build. `src/main.cpp` includes it, so the build fails without it. `.gitignore` already excludes it, so your credentials stay out of Git.
 </Warning>
 
-1. **Wi-Fi credentials and `WIFI_AP_STA` mode:** `setup()` puts the ESP32-S3 into `WIFI_AP_STA` mode so Wi-Fi and ESP-NOW can coexist, then calls `WiFi.begin(...)`. Replace the network name and password with values loaded from `include/secrets.h`:
+1. **Wi-Fi credentials and `WIFI_AP_STA` mode:** `setup()` puts the ESP32-S3 into `WIFI_AP_STA` mode so Wi-Fi and ESP-NOW can coexist, then calls `WiFi.begin(WIFI_SSID, WIFI_PASSWORD)`. The firmware reads both values from `include/secrets.h`. Copy `include/secrets.example.h` to `include/secrets.h` and fill in your 2.4 GHz network name and password:
 
 ```cpp include/secrets.example.h
 #pragma once
