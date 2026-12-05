@@ -54,7 +54,7 @@ struct DashboardState
   String status;         // "RISING" / "FALLING" / "STABLE"
   String updatedAt;      // pre-formatted clock time (e.g., "10:42 AM")
   int trend[7];          // 0-100, oldest -> newest
-  int rain[7];           // 0-100, rain height multiplier (mm * 10)
+  int rain[7];           // rainfall in hundredths of an inch (in * 100)
   uint8_t weather[7];    // 0=sun, 1=cloud-outline, 2=rain, 3=partly-cloudy
 };
 
@@ -225,14 +225,15 @@ void loadTrendDataFromSD() {
   for (int i = 0; i < 7; i++) {
     if (dayHasData[i]) {
       currentState.trend[i] = latestPercent[i];
-      // Store rainfall in mm * 10 (e.g. 0.2794mm per tip)
-      currentState.rain[i] = (int)(dailyRainTips[i] * 0.2794f * 10.0f);
-      
-      // Basic weather rule: if it rained > 1mm, show a rain cloud, otherwise sun/clouds
-      float rainMm = dailyRainTips[i] * 0.2794f;
-      if (rainMm > 2.0f) {
+      // Store rainfall in hundredths of an inch (MISOL spec: 0.3 mm ≈ 0.0118 in per tip)
+      const float INCHES_PER_TIP = 0.3f / 25.4f;
+      float rainIn = dailyRainTips[i] * INCHES_PER_TIP;
+      currentState.rain[i] = (int)lroundf(rainIn * 100.0f);
+
+      // Basic weather rule based on daily rainfall in inches
+      if (rainIn > 0.08f) {
         currentState.weather[i] = 2; // Rain cloud
-      } else if (rainMm > 0.1f) {
+      } else if (rainIn > 0.005f) {
         currentState.weather[i] = 3; // Partly cloudy
       } else {
         currentState.weather[i] = 0; // Sun
@@ -533,7 +534,7 @@ void drawDashboard(const DashboardState &s)
     }
 
     display.setFont(&FreeSans9pt7b);
-    drawCenteredText("Level Trend & Rain mm", rX0, rX1, gY1 + 19);
+    drawCenteredText("Level Trend & Rain (in)", rX0, rX1, gY1 + 19);
 
     // ---------- FOOTER DATA ----------
     // Center Column Footer
