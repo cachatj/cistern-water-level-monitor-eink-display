@@ -50,8 +50,8 @@ measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_p
 On boot (if the microSD card mounts successfully) and after every new packet is logged, `loadTrendDataFromSD()` scans `/cistern_history.csv` and buckets rows into seven local midnight-to-midnight windows ending on today:
 
 1. **Daily water level (`trend[0..6]`):** Uses the latest `cistern_percentage` recorded within each day's 24-hour window.
-2. **Daily rainfall (`rain[0..6]`):** Sums all `rain_tips` recorded in that day's window and stores `dailyRainTips * 0.2794 * 10` (tenths of a millimeter) to scale the hatched rain bars on the right-hand chart.
-3. **Daily weather icon (`weather[0..6]`):** Assigns rain cloud (`2`) above `2.0 mm`, partly cloudy (`3`) above `0.1 mm`, and sun (`0`) otherwise.
+2. **Daily rainfall (`rain[0..6]`):** Sums all `rain_tips` recorded in that day's window and converts them to inches with `dailyRainTips * 0.3 / 25.4` (the MISOL 0.3 mm per tip), then stores the result rounded to hundredths of an inch to scale the rain bars on the right-hand chart.
+3. **Daily weather icon (`weather[0..6]`):** Assigns rain cloud (`2`) above `0.08 in`, partly cloudy (`3`) above `0.005 in`, and sun (`0`) otherwise.
 
 <Tip>
   Because `loadTrendDataFromSD()` depends on local midnight boundaries from `localtime_r()`, NTP synchronization over Wi-Fi is required for accurate 7-day bucketing. If Wi-Fi is unavailable on boot, the display still boots in offline mode and renders live packets with `"NTP Error"` in the timestamp footer.

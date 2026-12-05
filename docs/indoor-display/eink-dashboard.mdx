@@ -19,21 +19,21 @@ Adjust the ultrasonic distance, status trend, daily use, outdoor battery level, 
 </Note>
 
 <Visibility for="agents">
-The 792x272 monochrome e-ink dashboard in `src/main.cpp` (`drawDashboard`) is divided into three panels separated by vertical 1 px lines at `x = 255` and `x = 475`:
-- Left panel (`x = 0..250`): Rounded cistern graphic (`x = 60, y = 22, w = 130, h = 220`) with top and bottom fitting nubs, filled black water rectangle scaled to `percentage`, right-side 0/25/50/75/100 tick scale, and centered percentage text (`FreeSansBold24pt7b`) that automatically switches from black to white when the water level covers the text center (`numberCenterY >= waterY`).
-- Center panel (`x = 260..470`): `STATUS` header with an upward triangle (`RISING`), downward triangle (`FALLING`), or horizontal bar (`STABLE`), 12-hour delta percentage, horizontal divider, and four stacked metric blocks (`CAPACITY`, `CURRENT`, `DAILY USE`, `DAYS REMAINING`), plus footer lines for `SENSOR: <distance>cm` and `UPDATED <time>`.
-- Right panel (`x = 480..792`): Seven rolling weekday columns ending on today with vector weather icons (sun, outline cloud, filled rain cloud, or partly cloudy), a 0-100% dotted-grid chart (`x = 510..782, y = 78..220`) overlaying hatched rainfall bars (capped at half chart height) behind a 3 px thick water-level trend line, `Level Trend & Rain mm` label, and footer lines for `Battery Level: <pct>%` and `ESP32 LINKED`.
+The 792x272 monochrome e-ink dashboard in `src/main.cpp` (`drawDashboard`) is divided into three panels separated by vertical 1 px lines at `x = 254` and `x = 474`:
+- Left panel (`x = 0..252`): Rounded cistern graphic (`x = 52, y = 22, w = 132, h = 224`) with a 2 px outline and rounded top and bottom fitting caps, black water fill with rounded bottom corners scaled to `percentage`, right-side 0/25/50/75/100 tick scale, and centered percentage text (`FreeSansBold24pt7b`) that automatically switches from black to white when the water level covers the text center (`numberCenterY >= waterY`).
+- Center panel (`x = 266..468`): `STATUS` header with an upward triangle (`RISING`), downward triangle (`FALLING`), or rounded horizontal bar (`STABLE`), 12-hour delta percentage, horizontal divider, and three stacked metric blocks (`CURRENT`, `DAILY USE`, and a bold `DAYS REMAINING`), plus footer lines for `SENSOR: <distance>cm` and `UPDATED: <time>`.
+- Right panel (`x = 486..784`): Seven rolling weekday columns ending on today with vector weather icons (filled sun, outline cloud, filled rain cloud, or partly cloudy), a 0-100% dotted-grid chart (`x = 516..778, y = 72..212`) overlaying rounded outline rainfall bars (capped at half chart height, minimum 6 px) behind a 2 px water-level trend line with a round marker on each day, `Level Trend & Rain (in)` label, and footer lines for `Batt: <pct>%` and `ESP32 LINKED`.
 </Visibility>
 
 ## Three-column layout breakdown
 
-The 792x272 landscape frame is separated by two vertical divider lines at `x = 255` and `x = 475`:
+The 792x272 landscape frame is separated by two vertical divider lines at `x = 254` and `x = 474`:
 
 | Panel | Horizontal bounds | Key elements rendered by `drawDashboard()` |
 | --- | --- | --- |
-| Left (Tank) | `x = 0` to `250` | Rounded tank outline (`130x220` px) with top and bottom fittings, black water fill bar, 0 to 100% scale ticks, and centered percentage number that inverts to white ink whenever the fill height reaches the center label. |
-| Center (Stats) | `x = 260` to `470` | `STATUS` glyph (`RISING` up-triangle, `FALLING` down-triangle, `STABLE` horizontal bar), 12-hour change percentage, `CAPACITY` (`1600 gal`), `CURRENT` gallons, `DAILY USE`, `DAYS REMAINING` (or `Empty`), plus `SENSOR` distance in cm and `UPDATED` timestamp in the footer. |
-| Right (7-Day Chart) | `x = 480` to `792` | Rolling 7-day weekday header (ending on today) with vector weather icons, 0 to 100% dotted horizontal gridlines, hatched rainfall bars capped at half chart height, a 3 px water-level trend line, `Battery Level` percentage, and a solid dot next to `ESP32 LINKED`. |
+| Left (Tank) | `x = 0` to `252` | Rounded tank outline (`132x224` px) with rounded top and bottom fitting caps, black water fill with rounded bottom corners, 0 to 100% scale ticks, and centered percentage number that inverts to white ink whenever the fill height reaches the center label. |
+| Center (Stats) | `x = 266` to `468` | `STATUS` glyph (`RISING` up-triangle, `FALLING` down-triangle, `STABLE` horizontal bar), 12-hour change percentage, `CURRENT` gallons, `DAILY USE`, `DAYS REMAINING` (or `Empty`), plus `SENSOR` distance in cm and `UPDATED:` timestamp in the footer. |
+| Right (7-Day Chart) | `x = 486` to `784` | Rolling 7-day weekday header (ending on today) with vector weather icons, 0 to 100% dotted horizontal gridlines, rounded outline rainfall bars capped at half chart height, a 2 px water-level trend line with a round marker on each day, `Batt:` percentage, and a solid dot next to `ESP32 LINKED`. |
 
 ## Weather icon thresholds
 
@@ -41,17 +41,17 @@ When `loadTrendDataFromSD()` aggregates daily tips from `/cistern_history.csv`, 
 
 | Weather code | Icon drawn | Trigger condition in `src/main.cpp` |
 | --- | --- | --- |
-| `0` | Sun | Daily rainfall `<= 0.1 mm` |
+| `0` | Sun | Daily rainfall `<= 0.005 in` |
 | `1` | Cloud outline | Available in `drawWeatherIcon()` helper |
-| `2` | Rain cloud (filled cloud with drops) | Daily rainfall `> 2.0 mm` |
-| `3` | Partly cloudy (sun behind cloud outline) | Daily rainfall `> 0.1 mm` and `<= 2.0 mm` |
+| `2` | Rain cloud (filled cloud with drops) | Daily rainfall `> 0.08 in` |
+| `3` | Partly cloudy (sun behind cloud outline) | Daily rainfall `> 0.005 in` and `<= 0.08 in` |
 
 export const EinkDashboardSimulator = () => {
   const [distance, setDistance] = useState(58);
   const [status, setStatus] = useState("RISING");
   const [dailyUse, setDailyUse] = useState(45);
   const [battery, setBattery] = useState(92);
-  const [todayRainMm, setTodayRainMm] = useState(4.2);
+  const [todayRain, setTodayRain] = useState(0.17);
 
   const capacity = 1600;
   const pct = Math.max(
@@ -63,37 +63,37 @@ export const EinkDashboardSimulator = () => {
 
   const baseTrend = [62, 58, 55, 59, 64, 68, pct];
   const change12h = Number((pct - baseTrend[5]).toFixed(1));
-  const rainArr = [0, 0, 1.2, 5.4, 2.8, 0.4, todayRainMm];
+  const rainArr = [0, 0, 0.05, 0.21, 0.11, 0.02, todayRain];
   const days = ["TUE", "WED", "THU", "FRI", "SAT", "SUN", "MON"];
 
-  const weatherCode = (mm) => (mm > 2.0 ? 2 : mm > 0.1 ? 3 : 0);
+  const weatherCode = (inches) => (inches > 0.08 ? 2 : inches > 0.005 ? 3 : 0);
 
   // Tank coordinates matching src/main.cpp
-  const tankX = 60;
+  const tankX = 52;
   const tankY = 22;
-  const tankW = 130;
-  const tankH = 220;
-  const fillH = Math.floor((pct * (tankH - 6)) / 100);
-  const waterY = tankY + tankH - 3 - fillH;
+  const tankW = 132;
+  const tankH = 224;
+  const fillH = Math.floor((pct * (tankH - 8)) / 100);
+  const waterY = tankY + tankH - 4 - fillH;
   const numberCenterY = tankY + tankH / 2 + 8;
   const numFill = numberCenterY >= waterY ? "#F8F8F4" : "#111111";
 
   // Right chart coordinates matching src/main.cpp
-  const rX0 = 488;
-  const rX1 = 786;
+  const rX0 = 486;
+  const rX1 = 784;
   const rW = rX1 - rX0;
-  const gX0 = rX0 + 24;
+  const gX0 = rX0 + 30;
   const gX1 = rX1 - 6;
-  const gY0 = 78;
-  const gY1 = 220;
+  const gY0 = 72;
+  const gY1 = 212;
   const gH = gY1 - gY0;
-  const maxRain = Math.max(1, ...rainArr);
+  const maxRain = Math.max(0.01, ...rainArr);
 
   const renderIcon = (code, cx, cy) => {
     if (code === 0) {
       return (
         <g>
-          <circle cx={cx} cy={cy} r="5" fill="none" stroke="#111" strokeWidth="1.4" />
+          <circle cx={cx} cy={cy} r="4" fill="#111" />
           {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => {
             const a = k * (Math.PI / 4);
             return (
@@ -101,8 +101,8 @@ export const EinkDashboardSimulator = () => {
                 key={k}
                 x1={cx + 7 * Math.cos(a)}
                 y1={cy + 7 * Math.sin(a)}
-                x2={cx + 11 * Math.cos(a)}
-                y2={cy + 11 * Math.sin(a)}
+                x2={cx + 10 * Math.cos(a)}
+                y2={cy + 10 * Math.sin(a)}
                 stroke="#111"
                 strokeWidth="1.3"
               />
@@ -114,17 +114,17 @@ export const EinkDashboardSimulator = () => {
     if (code === 2) {
       return (
         <g>
-          <circle cx={cx - 6} cy={cy + 1} r="5" fill="#111" />
-          <circle cx={cx + 1} cy={cy - 3} r="7" fill="#111" />
-          <circle cx={cx + 9} cy={cy + 1} r="5" fill="#111" />
-          <rect x={cx - 8} y={cy + 1} width="19" height="6" fill="#111" />
+          <circle cx={cx - 6} cy={cy - 1} r="5" fill="#111" />
+          <circle cx={cx + 1} cy={cy - 5} r="7" fill="#111" />
+          <circle cx={cx + 8} cy={cy - 1} r="5" fill="#111" />
+          <rect x={cx - 11} y={cy - 1} width="24" height="6" rx="3" fill="#111" />
           {[-1, 0, 1].map((i) => (
             <line
               key={i}
               x1={cx + i * 5}
-              y1={cy + 9}
+              y1={cy + 7}
               x2={cx + i * 5 - 2}
-              y2={cy + 15}
+              y2={cy + 12}
               stroke="#111"
               strokeWidth="1.6"
             />
@@ -211,15 +211,15 @@ export const EinkDashboardSimulator = () => {
         </label>
         <label style={{ display: "grid", gap: 4 }}>
           <span>
-            Today's rain: <strong>{todayRainMm.toFixed(1)} mm</strong>
+            Today's rain: <strong>{todayRain.toFixed(2)} in</strong>
           </span>
           <input
             type="range"
             min={0}
-            max={10}
-            step={0.2}
-            value={todayRainMm}
-            onChange={(e) => setTodayRainMm(Number(e.target.value))}
+            max={0.4}
+            step={0.01}
+            value={todayRain}
+            onChange={(e) => setTodayRain(Number(e.target.value))}
           />
         </label>
       </div>
@@ -271,25 +271,25 @@ export const EinkDashboardSimulator = () => {
           }}
         >
           {/* LEFT PANEL: Tank */}
-          <rect x={tankX + tankW / 2 - 9} y={tankY - 7} width="18" height="7" fill="#111" />
-          <rect x={tankX + tankW / 2 - 9} y={tankY + tankH} width="18" height="7" fill="#111" />
+          <rect x={tankX + tankW / 2 - 12} y={tankY - 8} width="24" height="9" rx="3" fill="#111" />
+          <rect x={tankX + tankW / 2 - 12} y={tankY + tankH - 1} width="24" height="9" rx="3" fill="#111" />
           <rect
             x={tankX}
             y={tankY}
             width={tankW}
             height={tankH}
-            rx="14"
+            rx="16"
             fill="none"
             stroke="#111"
             strokeWidth="2.5"
           />
           {fillH > 0 && (
             <rect
-              x={tankX + 3}
+              x={tankX + 4}
               y={waterY}
-              width={tankW - 6}
+              width={tankW - 8}
               height={fillH}
-              rx="6"
+              rx={Math.min(11, fillH / 2)}
               fill="#111"
             />
           )}
@@ -299,8 +299,8 @@ export const EinkDashboardSimulator = () => {
             const ty = tankY + tankH - (i * tankH) / 4;
             return (
               <g key={i}>
-                <line x1={tankX + tankW + 6} y1={ty} x2={tankX + tankW + 13} y2={ty} stroke="#111" strokeWidth="1.4" />
-                <text x={tankX + tankW + 17} y={ty + 4} fontSize="12" fill="#111">
+                <line x1={tankX + tankW + 8} y1={ty} x2={tankX + tankW + 16} y2={ty} stroke="#111" strokeWidth="1.4" />
+                <text x={tankX + tankW + 20} y={ty + 5} fontSize="12" fill="#111">
                   {i * 25}
                 </text>
               </g>
@@ -323,52 +323,48 @@ export const EinkDashboardSimulator = () => {
             y={numberCenterY + 24}
             textAnchor="middle"
             fontSize="13"
-            fontWeight="700"
-            fill={numberCenterY + 20 >= waterY ? "#F8F8F4" : "#111"}
+            fill={numFill}
           >
             PERCENT
           </text>
 
           {/* Vertical Divider 1 */}
-          <line x1="255" y1="12" x2="255" y2="260" stroke="#111" strokeWidth="1.2" />
+          <line x1="254" y1="14" x2="254" y2="258" stroke="#111" strokeWidth="1.2" />
 
           {/* CENTER COLUMN */}
-          <text x="270" y="26" fontSize="12" fill="#111">STATUS</text>
+          <text x="268" y="24" fontSize="12" fill="#111">STATUS</text>
           {status === "RISING" && (
-            <polygon points="270,50 284,50 277,36" fill="#111" />
+            <polygon points="268,50 282,50 275,36" fill="#111" />
           )}
           {status === "FALLING" && (
-            <polygon points="270,36 284,36 277,50" fill="#111" />
+            <polygon points="268,36 282,36 275,50" fill="#111" />
           )}
           {status === "STABLE" && (
-            <rect x="270" y="41" width="14" height="4" fill="#111" />
+            <rect x="268" y="41" width="14" height="4" rx="2" fill="#111" />
           )}
-          <text x="292" y="50" fontSize="20" fontWeight="800" fill="#111">{status}</text>
-          <text x="270" y="68" fontSize="12" fill="#111">
+          <text x="290" y="50" fontSize="20" fontWeight="800" fill="#111">{status}</text>
+          <text x="268" y="70" fontSize="12" fill="#111">
             {change12h >= 0 ? "+" : ""}
             {change12h.toFixed(1)}% last 12h
           </text>
-          <line x1="270" y1="75" x2="450" y2="75" stroke="#111" strokeWidth="1.2" />
+          <line x1="268" y1="78" x2="458" y2="78" stroke="#111" strokeWidth="1.2" />
 
-          <text x="270" y="92" fontSize="11" fill="#111">CAPACITY</text>
-          <text x="270" y="109" fontSize="14" fontWeight="700" fill="#111">{capacity} gal</text>
+          <text x="268" y="100" fontSize="12" fill="#111">CURRENT</text>
+          <text x="268" y="121" fontSize="17" fill="#111">{currentGal} gal</text>
 
-          <text x="270" y="128" fontSize="11" fill="#111">CURRENT</text>
-          <text x="270" y="145" fontSize="14" fontWeight="700" fill="#111">{currentGal} gal</text>
+          <text x="268" y="148" fontSize="12" fill="#111">DAILY USE</text>
+          <text x="268" y="169" fontSize="17" fill="#111">~{dailyUse} gal/day</text>
 
-          <text x="270" y="164" fontSize="11" fill="#111">DAILY USE</text>
-          <text x="270" y="181" fontSize="14" fontWeight="700" fill="#111">~{dailyUse} gal/day</text>
-
-          <text x="270" y="200" fontSize="11" fill="#111">DAYS REMAINING</text>
-          <text x="270" y="222" fontSize="20" fontWeight="800" fill="#111">
+          <text x="268" y="196" fontSize="12" fill="#111">DAYS REMAINING</text>
+          <text x="268" y="219" fontSize="20" fontWeight="800" fill="#111">
             {daysRemaining > 0 ? `~${daysRemaining} days` : "Empty"}
           </text>
 
-          <text x="270" y="250" fontSize="11" fill="#111">SENSOR: {distance.toFixed(1)}cm</text>
-          <text x="270" y="265" fontSize="11" fill="#111">UPDATED 10:42 AM</text>
+          <text x="268" y="249" fontSize="11" fill="#111">SENSOR: {distance.toFixed(1)}cm</text>
+          <text x="268" y="266" fontSize="11" fill="#111">UPDATED: 10:42 AM</text>
 
           {/* Vertical Divider 2 */}
-          <line x1="475" y1="12" x2="475" y2="260" stroke="#111" strokeWidth="1.2" />
+          <line x1="474" y1="14" x2="474" y2="258" stroke="#111" strokeWidth="1.2" />
 
           {/* RIGHT PANEL: Weather Row */}
           {days.map((day, i) => {
@@ -376,8 +372,8 @@ export const EinkDashboardSimulator = () => {
             const ix = rX0 + i * slotW + slotW / 2;
             return (
               <g key={day}>
-                {renderIcon(weatherCode(rainArr[i]), ix, 24)}
-                <text x={ix} y="58" textAnchor="middle" fontSize="11" fill="#111">
+                {renderIcon(weatherCode(rainArr[i]), ix, 22)}
+                <text x={ix} y="54" textAnchor="middle" fontSize="11" fill="#111">
                   {day}
                 </text>
               </g>
@@ -398,52 +394,63 @@ export const EinkDashboardSimulator = () => {
                   strokeWidth="1"
                   strokeDasharray="1.5 3.5"
                 />
-                <text x={rX0} y={gy + 4} fontSize="11" fill="#111">
+                <text x={rX0} y={gy + 5} fontSize="11" fill="#111">
                   {i * 25}
                 </text>
               </g>
             );
           })}
 
-          {/* Hatched rain bars */}
-          {rainArr.map((mm, i) => {
-            if (mm <= 0) return null;
+          {/* Rounded outline rain bars */}
+          {rainArr.map((inches, i) => {
+            if (inches <= 0) return null;
             const bxC = gX0 + (i * (gX1 - gX0)) / 6;
-            const bh = (mm * gH) / (maxRain * 2);
-            const barW = 22;
+            const bh = Math.max(6, (inches * gH) / (maxRain * 2));
+            const barW = 18;
             const bx0 = bxC - barW / 2;
-            const hatchYs = [];
-            for (let hy = gY1 - bh + 4; hy < gY1 - 1; hy += 4) hatchYs.push(hy);
             return (
-              <g key={`rain-${i}`}>
-                <rect x={bx0} y={gY1 - bh} width={barW} height={bh} fill="none" stroke="#111" strokeWidth="1.2" />
-                {hatchYs.map((hy) => (
-                  <line key={hy} x1={bx0 + 2} y1={hy} x2={bx0 + barW - 2} y2={hy} stroke="#111" strokeWidth="0.9" />
-                ))}
-              </g>
+              <rect
+                key={`rain-${i}`}
+                x={bx0 + 0.5}
+                y={gY1 - bh + 0.5}
+                width={barW - 1}
+                height={bh - 1}
+                rx="4"
+                fill="none"
+                stroke="#111"
+                strokeWidth="2"
+              />
             );
           })}
 
-          {/* 3px Trend Line */}
+          {/* 2px Trend Line with round day markers */}
           <polyline
             points={trendPoints}
             fill="none"
             stroke="#111"
-            strokeWidth="3.2"
+            strokeWidth="2"
             strokeLinejoin="round"
-            strokeLinecap="round"
           />
+          {baseTrend.map((v, i) => (
+            <circle
+              key={`pt-${i}`}
+              cx={gX0 + (i * (gX1 - gX0)) / 6}
+              cy={gY1 - (v * gH) / 100}
+              r="3"
+              fill="#111"
+            />
+          ))}
 
-          <text x={(rX0 + rX1) / 2} y={gY1 + 17} textAnchor="middle" fontSize="11" fill="#111">
-            Level Trend &amp; Rain mm
+          <text x={(rX0 + rX1) / 2} y={gY1 + 19} textAnchor="middle" fontSize="11" fill="#111">
+            Level Trend &amp; Rain (in)
           </text>
 
           {/* Right Footer */}
-          <text x={rX0} y="265" fontSize="11" fill="#111">
-            Battery Level: {battery}%
+          <text x={rX0} y="266" fontSize="11" fill="#111">
+            Batt: {battery}%
           </text>
-          <circle cx="690" cy="261" r="3.5" fill="#111" />
-          <text x="699" y="265" fontSize="11" fontWeight="600" fill="#111">
+          <circle cx="691" cy="261" r="3" fill="#111" />
+          <text x={rX1} y="266" textAnchor="end" fontSize="11" fill="#111">
             ESP32 LINKED
           </text>
         </svg>
