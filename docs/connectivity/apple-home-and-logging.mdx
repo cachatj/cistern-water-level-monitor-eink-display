@@ -50,7 +50,7 @@ measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_p
 On boot (if the microSD card mounts successfully) and after every new packet is logged, `loadTrendDataFromSD()` scans `/cistern_history.csv` and buckets rows into seven local midnight-to-midnight windows ending on today:
 
 1. **Daily water level (`trend[0..6]`):** Uses the latest `cistern_percentage` recorded within each day's 24-hour window.
-2. **Daily rainfall (`rain[0..6]`):** Sums all `rain_tips` recorded in that day's window and stores `dailyRainTips * 0.2794 * 10` (tenths of a millimeter) to scale the hatched rain bars on the right-hand chart.
+2. **Daily rainfall (`rain[0..6]`):** Sums all `rain_tips` recorded in that day's window and stores `dailyRainTips * 0.2794 * 10` (tenths of a millimeter) to scale the rain bars on the right-hand chart.
 3. **Daily weather icon (`weather[0..6]`):** Assigns rain cloud (`2`) above `2.0 mm`, partly cloudy (`3`) above `0.1 mm`, and sun (`0`) otherwise.
 
 <Tip>
