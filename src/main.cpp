@@ -2,9 +2,10 @@
 #include <SPI.h>
 #include <GxEPD2_BW.h>
 #include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
+#include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold24pt7b.h>
+#include "secrets.h"
 #include <WiFi.h>
 #include <esp_now.h>
 #include <ArduinoJson.h>
@@ -256,47 +257,47 @@ static void drawCenteredText(const char *s, int16_t x0, int16_t x1, int16_t y)
 
 static void drawSun(int cx, int cy)
 {
-  display.drawCircle(cx, cy, 5, GxEPD_BLACK);
+  display.fillCircle(cx, cy, 4, GxEPD_BLACK);
   for (int k = 0; k < 8; k++)
   {
     float a = k * (PI / 4.0f);
-    int x1 = cx + (int)(7 * cos(a));
-    int y1 = cy + (int)(7 * sin(a));
-    int x2 = cx + (int)(11 * cos(a));
-    int y2 = cy + (int)(11 * sin(a));
+    int x1 = cx + (int)lroundf(7.0f * cosf(a));
+    int y1 = cy + (int)lroundf(7.0f * sinf(a));
+    int x2 = cx + (int)lroundf(10.0f * cosf(a));
+    int y2 = cy + (int)lroundf(10.0f * sinf(a));
     display.drawLine(x1, y1, x2, y2, GxEPD_BLACK);
   }
 }
 
 static void drawCloudOutline(int cx, int cy)
 {
-  display.drawCircle(cx - 6, cy + 1, 5, GxEPD_BLACK);
-  display.drawCircle(cx + 1, cy - 3, 7, GxEPD_BLACK);
-  display.drawCircle(cx + 9, cy + 1, 5, GxEPD_BLACK);
-  display.drawLine(cx - 10, cy + 6, cx + 12, cy + 6, GxEPD_BLACK);
-  display.fillRect(cx - 8, cy - 2, 18, 8, GxEPD_WHITE);
-  display.drawLine(cx - 10, cy + 6, cx + 12, cy + 6, GxEPD_BLACK);
-  display.drawCircle(cx - 6, cy + 1, 5, GxEPD_BLACK);
-  display.drawCircle(cx + 1, cy - 3, 7, GxEPD_BLACK);
-  display.drawCircle(cx + 9, cy + 1, 5, GxEPD_BLACK);
+  display.fillCircle(cx - 6, cy + 1, 5, GxEPD_BLACK);
+  display.fillCircle(cx + 1, cy - 3, 7, GxEPD_BLACK);
+  display.fillCircle(cx + 8, cy + 1, 5, GxEPD_BLACK);
+  display.fillRoundRect(cx - 11, cy + 1, 24, 6, 3, GxEPD_BLACK);
+
+  display.fillCircle(cx - 6, cy + 1, 3, GxEPD_WHITE);
+  display.fillCircle(cx + 1, cy - 3, 5, GxEPD_WHITE);
+  display.fillCircle(cx + 8, cy + 1, 3, GxEPD_WHITE);
+  display.fillRect(cx - 7, cy + 1, 16, 4, GxEPD_WHITE);
 }
 
 static void drawCloudFilled(int cx, int cy)
 {
   display.fillCircle(cx - 6, cy + 1, 5, GxEPD_BLACK);
   display.fillCircle(cx + 1, cy - 3, 7, GxEPD_BLACK);
-  display.fillCircle(cx + 9, cy + 1, 5, GxEPD_BLACK);
-  display.fillRect(cx - 8, cy + 1, 19, 6, GxEPD_BLACK);
+  display.fillCircle(cx + 8, cy + 1, 5, GxEPD_BLACK);
+  display.fillRoundRect(cx - 11, cy + 1, 24, 6, 3, GxEPD_BLACK);
 }
 
 static void drawRainCloud(int cx, int cy)
 {
-  drawCloudFilled(cx, cy);
+  drawCloudFilled(cx, cy - 2);
   for (int i = -1; i <= 1; i++)
   {
     int rx = cx + i * 5;
-    display.drawLine(rx, cy + 9, rx - 2, cy + 14, GxEPD_BLACK);
-    display.drawLine(rx, cy + 11, rx - 2, cy + 15, GxEPD_BLACK);
+    display.drawLine(rx, cy + 7, rx - 2, cy + 12, GxEPD_BLACK);
+    display.drawLine(rx + 1, cy + 7, rx - 1, cy + 12, GxEPD_BLACK);
   }
 }
 
@@ -332,34 +333,49 @@ void drawDashboard(const DashboardState &s)
     display.fillScreen(GxEPD_WHITE);
     display.setTextColor(GxEPD_BLACK);
 
-    // ---------- LEFT PANEL: Tank Shape (x = 0 .. 250) ----------
-    const int tankX = 60, tankY = 22;
-    const int tankW = 130, tankH = 220;
+    // ---------- LEFT PANEL: Tank Shape (x = 0 .. 252) ----------
+    const int tankX = 52, tankY = 22;
+    const int tankW = 132, tankH = 224;
 
-    // Small fitting nubs on top/bottom
-    display.fillRect(tankX + tankW / 2 - 9, tankY - 7, 18, 7, GxEPD_BLACK);
-    display.fillRect(tankX + tankW / 2 - 9, tankY + tankH, 18, 7, GxEPD_BLACK);
+    // Rounded fitting caps on top/bottom
+    display.fillRoundRect(tankX + tankW / 2 - 12, tankY - 8, 24, 9, 3, GxEPD_BLACK);
+    display.fillRoundRect(tankX + tankW / 2 - 12, tankY + tankH - 1, 24, 9, 3, GxEPD_BLACK);
 
-    // Outer tank round borders
-    display.drawRoundRect(tankX, tankY, tankW, tankH, 14, GxEPD_BLACK);
-    display.drawRoundRect(tankX + 1, tankY + 1, tankW - 2, tankH - 2, 13, GxEPD_BLACK);
+    // Outer tank rounded borders (2 px)
+    display.drawRoundRect(tankX, tankY, tankW, tankH, 16, GxEPD_BLACK);
+    display.drawRoundRect(tankX + 1, tankY + 1, tankW - 2, tankH - 2, 15, GxEPD_BLACK);
 
-    // Water level rectangle
-    const int fillH = (s.percentage * (tankH - 6)) / 100;
-    const int waterY = tankY + tankH - 3 - fillH;
-    display.fillRect(tankX + 3, waterY, tankW - 6, fillH, GxEPD_BLACK);
+    // Water level fill with rounded bottom corners hugging the inner tank
+    const int innerH = tankH - 8;
+    const int fillH = (s.percentage * innerH) / 100;
+    const int waterY = tankY + tankH - 4 - fillH;
+    if (fillH > 0)
+    {
+      if (fillH >= 22)
+      {
+        display.fillRoundRect(tankX + 4, waterY, tankW - 8, fillH, 11, GxEPD_BLACK);
+        if (s.percentage < 98)
+        {
+          display.fillRect(tankX + 4, waterY, tankW - 8, 12, GxEPD_BLACK);
+        }
+      }
+      else
+      {
+        display.fillRoundRect(tankX + 4, waterY, tankW - 8, fillH, fillH / 2, GxEPD_BLACK);
+      }
+    }
 
     // Percentage tick marks
     display.setFont(&FreeSans9pt7b);
     display.setTextColor(GxEPD_BLACK);
-    const int tickX = tankX + tankW + 6;
+    const int tickX = tankX + tankW + 8;
     for (int i = 0; i <= 4; i++)
     {
       int ty = tankY + tankH - (i * tankH / 4);
-      display.drawLine(tickX, ty, tickX + 7, ty, GxEPD_BLACK);
+      display.drawLine(tickX, ty, tickX + 8, ty, GxEPD_BLACK);
       char buf[6];
       snprintf(buf, sizeof(buf), "%d", i * 25);
-      display.setCursor(tickX + 11, ty + 4);
+      display.setCursor(tickX + 12, ty + 5);
       display.print(buf);
     }
 
@@ -372,101 +388,96 @@ void drawDashboard(const DashboardState &s)
     snprintf(pct, sizeof(pct), "%d", s.percentage);
     drawCenteredText(pct, tankX, tankX + tankW, numberCenterY);
 
-    display.setFont(&FreeSansBold9pt7b);
-    drawCenteredText("PERCENT", tankX, tankX + tankW, numberCenterY + 26);
+    display.setFont(&FreeSans9pt7b);
+    drawCenteredText("PERCENT", tankX, tankX + tankW, numberCenterY + 24);
     display.setTextColor(GxEPD_BLACK);
 
     // ---------- DIVIDER ----------
-    display.drawLine(255, 12, 255, 260, GxEPD_BLACK);
+    display.drawLine(254, 14, 254, 258, GxEPD_BLACK);
 
-    // ---------- CENTER COLUMN: Stats Block (x = 260 .. 470) ----------
-    const int cX = 270;
-    int y = 26;
+    // ---------- CENTER COLUMN: Stats Block (x = 266 .. 468) ----------
+    const int cX = 268;
+    int y = 24;
 
     display.setFont(&FreeSans9pt7b);
     display.setCursor(cX, y);
     display.print("STATUS");
 
-    y += 24;
+    y = 50;
     // Status triangle indicator
     if (s.status == "RISING") {
       display.fillTriangle(cX, y, cX + 14, y, cX + 7, y - 14, GxEPD_BLACK);
     } else if (s.status == "FALLING") {
       display.fillTriangle(cX, y - 14, cX + 14, y - 14, cX + 7, y, GxEPD_BLACK);
     } else {
-      display.fillRect(cX, y - 9, 14, 4, GxEPD_BLACK); // Stable bar
+      display.fillRoundRect(cX, y - 9, 14, 4, 2, GxEPD_BLACK);
     }
-    
+
     display.setFont(&FreeSansBold12pt7b);
     display.setCursor(cX + 22, y);
     display.print(s.status);
 
-    y += 18;
+    y = 70;
     display.setFont(&FreeSans9pt7b);
     display.setCursor(cX, y);
     display.print(s.change12h >= 0 ? "+" : "");
     display.print(s.change12h, 1);
     display.print("% last 12h");
 
-    y += 6;
-    display.drawLine(cX, y, cX + 180, y, GxEPD_BLACK);
+    y = 78;
+    display.drawLine(cX, y, cX + 190, y, GxEPD_BLACK);
 
-    auto block = [&](const char *label, const String &value, bool big)
+    auto block = [&](int labelY, int valueY, const char *label, const String &value, bool bold)
     {
-      y += 14;
       display.setFont(&FreeSans9pt7b);
-      display.setCursor(cX, y);
+      display.setCursor(cX, labelY);
       display.print(label);
-      y += big ? 22 : 18;
-      display.setFont(big ? &FreeSansBold12pt7b : &FreeSansBold9pt7b);
-      display.setCursor(cX, y);
+      display.setFont(bold ? &FreeSansBold12pt7b : &FreeSans12pt7b);
+      display.setCursor(cX, valueY);
       display.print(value);
     };
 
-    block("CAPACITY", String(s.capacityGallons) + " gal", false);
-    block("CURRENT", String(s.currentGallons) + " gal", false);
-    block("DAILY USE", "~" + String(s.dailyUse) + " gal/day", false);
-    block("DAYS REMAINING", s.daysRemaining > 0 ? "~" + String(s.daysRemaining) + " days" : "Empty", true);
+    block(100, 121, "CURRENT",        String(s.currentGallons) + " gal",  false);
+    block(148, 169, "DAILY USE",      "~" + String(s.dailyUse) + " gal/day", false);
+    block(196, 219, "DAYS REMAINING", s.daysRemaining > 0 ? "~" + String(s.daysRemaining) + " days" : "Empty", true);
 
     // ---------- DIVIDER ----------
-    display.drawLine(475, 12, 475, 260, GxEPD_BLACK);
+    display.drawLine(474, 14, 474, 258, GxEPD_BLACK);
 
-    // ---------- RIGHT PANEL: Weather Row + 7-Day Chart (x = 480 .. 792) ----------
-    const int rX0 = 488, rX1 = 786;
+    // ---------- RIGHT PANEL: Weather Row + 7-Day Chart (x = 486 .. 784) ----------
+    const int rX0 = 486, rX1 = 784;
     const int rW = rX1 - rX0;
 
     // Weather forecast titles
     const char *days[7] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
-    
-    // We calculate which weekday names to draw based on current time
+
     time_t nowTime = time(nullptr);
     struct tm nowInfo;
     int currentDayOfWeek = 0; // Mon=0, Sun=6
     if (localtime_r(&nowTime, &nowInfo)) {
-      currentDayOfWeek = (nowInfo.tm_wday + 6) % 7; // Convert tm_wday (Sun=0, Mon=1) to Mon=0, Sun=6
+      currentDayOfWeek = (nowInfo.tm_wday + 6) % 7;
     }
-    
+
     for (int i = 0; i < 7; i++)
     {
       int slotW = rW / 7;
       int ix = rX0 + i * slotW + slotW / 2;
-      drawWeatherIcon(s.weather[i], ix, 24);
+      drawWeatherIcon(s.weather[i], ix, 22);
       display.setFont(&FreeSans9pt7b);
       int16_t bx, by;
       uint16_t bw, bh;
-      
-      // Draw weekday names rolling backwards from today (Index 6 is today)
+
       int dayIndex = (currentDayOfWeek - (6 - i) + 7) % 7;
       display.getTextBounds(days[dayIndex], 0, 0, &bx, &by, &bw, &bh);
-      display.setCursor(ix - bw / 2, 58);
+      display.setCursor(ix - bw / 2 - bx, 54);
       display.print(days[dayIndex]);
     }
 
     // Chart frame
-    const int gX0 = rX0 + 22;
-    const int gX1 = rX1 - 4;
-    const int gY0 = 78;
-    const int gY1 = 220;
+    const int gX0 = rX0 + 30;
+    const int gX1 = rX1 - 6;
+    const int gY0 = 72;
+    const int gY1 = 212;
     const int gH = gY1 - gY0;
 
     // Y-Axis tick dots
@@ -478,29 +489,29 @@ void drawDashboard(const DashboardState &s)
         display.drawPixel(dx, gy, GxEPD_BLACK);
       char buf[6];
       snprintf(buf, sizeof(buf), "%d", i * 25);
-      display.setCursor(rX0, gy + 4);
+      display.setCursor(rX0, gy + 5);
       display.print(buf);
     }
 
-    // Rain Bars (Drawn behind the line chart)
+    // Rain Bars (clean rounded bars behind the line chart)
     int maxRain = 1;
     for (int i = 0; i < 7; i++)
       if (s.rain[i] > maxRain)
         maxRain = s.rain[i];
-    const int barW = 22;
+    const int barW = 18;
     for (int i = 0; i < 7; i++)
     {
       if (s.rain[i] <= 0)
         continue;
       int bxC = gX0 + i * (gX1 - gX0) / 6;
-      int bh = (s.rain[i] * gH) / (maxRain * 2); // Bars cap at half chart height
+      int bh = (s.rain[i] * gH) / (maxRain * 2);
+      if (bh < 6) bh = 6;
       int bx0 = bxC - barW / 2;
-      display.drawRect(bx0, gY1 - bh, barW, bh, GxEPD_BLACK);
-      for (int hy = gY1 - bh + 3; hy < gY1 - 1; hy += 3)
-        display.drawLine(bx0 + 2, hy, bx0 + barW - 2, hy, GxEPD_BLACK);
+      display.drawRoundRect(bx0, gY1 - bh, barW, bh, 4, GxEPD_BLACK);
+      display.drawRoundRect(bx0 + 1, gY1 - bh + 1, barW - 2, bh - 2, 3, GxEPD_BLACK);
     }
 
-    // Water level trend lines (3px thickness via offset drawing)
+    // Water level trend lines with rounded node markers
     auto pt = [&](int i, int v, int &px, int &py)
     {
       px = gX0 + i * (gX1 - gX0) / 6;
@@ -511,28 +522,34 @@ void drawDashboard(const DashboardState &s)
       int x1, y1, x2, y2;
       pt(i, s.trend[i], x1, y1);
       pt(i + 1, s.trend[i + 1], x2, y2);
-      for (int k = -1; k <= 1; k++)
-        display.drawLine(x1, y1 + k, x2, y2 + k, GxEPD_BLACK);
+      display.drawLine(x1, y1, x2, y2, GxEPD_BLACK);
+      display.drawLine(x1, y1 + 1, x2, y2 + 1, GxEPD_BLACK);
+    }
+    for (int i = 0; i < 7; i++)
+    {
+      int px, py;
+      pt(i, s.trend[i], px, py);
+      display.fillCircle(px, py, 3, GxEPD_BLACK);
     }
 
     display.setFont(&FreeSans9pt7b);
-    drawCenteredText("Level Trend & Rain mm", rX0, rX1, gY1 + 16);
+    drawCenteredText("Level Trend & Rain mm", rX0, rX1, gY1 + 19);
 
     // ---------- FOOTER DATA ----------
     // Center Column Footer
     display.setFont(&FreeSans9pt7b);
-    display.setCursor(cX, 252);
+    display.setCursor(cX, 249);
     display.print("SENSOR: ");
     display.print(s.sensorDistanceCm, 1);
     display.print("cm");
 
     display.setCursor(cX, 266);
-    display.print("UPDATED ");
+    display.print("UPDATED: ");
     display.print(s.updatedAt);
 
-    // Right Column Footer
+    // Right Column Footer (wide gap between Batt and ESP32 status)
     display.setCursor(rX0, 266);
-    display.print("Battery Level: ");
+    display.print("Batt: ");
     display.print(s.batteryLevel);
     display.print("%");
 
@@ -540,9 +557,9 @@ void drawDashboard(const DashboardState &s)
     int16_t bx, by;
     uint16_t bw, bh;
     display.getTextBounds(espLabel, 0, 0, &bx, &by, &bw, &bh);
-    int espX = rX1 - bw - 12;
-    display.fillCircle(espX - 4, 262, 3, GxEPD_BLACK);
-    display.setCursor(espX + 4, 266);
+    int espX = rX1 - bw - bx;
+    display.fillCircle(espX - 9, 261, 3, GxEPD_BLACK);
+    display.setCursor(espX, 266);
     display.print(espLabel);
 
   } while (display.nextPage());
@@ -691,7 +708,7 @@ void setup()
   // Connect to Local Wi-Fi Router
   Serial.println("Connecting to Wi-Fi Network...");
   WiFi.mode(WIFI_AP_STA);
-  WiFi.begin("Forest-Enclave-IoT", "c@nn@b!skiss420");
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   
   int wifiAttempts = 0;
   while (WiFi.status() != WL_CONNECTED && wifiAttempts < 20) {
