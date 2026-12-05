@@ -59,16 +59,15 @@ lib_deps =
 Before building and flashing `src/main.cpp`, review these three configuration areas:
 
 <Warning>
-  Keep Wi-Fi credentials out of Git. Move your network SSID and password into an untracked `include/secrets.h` file (added to `.gitignore`) and commit an `include/secrets.example.h` with placeholder values instead of hardcoding credentials in `src/main.cpp`.
+  Create `include/secrets.h` before you build. `src/main.cpp` includes it, so the build fails without it. `.gitignore` already excludes it, so your credentials stay out of Git.
 </Warning>
 
-1. **Wi-Fi credentials and `WIFI_AP_STA` mode:** `setup()` puts the ESP32-S3 into `WIFI_AP_STA` mode so Wi-Fi and ESP-NOW can coexist, then calls `WiFi.begin(...)`. Replace the network name and password with values loaded from `include/secrets.h`:
+1. **Wi-Fi credentials and `WIFI_AP_STA` mode:** `setup()` puts the ESP32-S3 into `WIFI_AP_STA` mode so Wi-Fi and ESP-NOW can coexist, then calls `WiFi.begin(WIFI_SSID, WIFI_PASSWORD)`. The firmware reads both values from `include/secrets.h`. Copy `include/secrets.example.h` to `include/secrets.h` and fill in your 2.4 GHz network name and password:
 
 ```cpp include/secrets.example.h
 #pragma once
-
-#define WIFI_SSID "YOUR_24GHZ_IOT_SSID"
-#define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+#define WIFI_SSID     "your-network-name"   // exactly as the router shows it
+#define WIFI_PASSWORD "your-password"
 ```
 
 2. **Disable Wi-Fi power saving:** Call `WiFi.setSleep(false);` on the CrowPanel so the radio does not miss incoming ESP-NOW packets while joined to Wi-Fi. Because the CrowPanel runs continuously on USB-C power, the extra radio draw has no battery impact.

@@ -17,10 +17,11 @@ Bringing up the Cistern Water Level Monitor in stages lets you verify every sens
   <Step title="Verify sensors on USB bench power">
     Power the outdoor ELEGOO ESP32 over USB-C while seated in its 30-pin screw-terminal adapter.
 
-    1. Set your multimeter to continuity mode and verify each terminal you will use (`D5`, `D18`, `D27`, `D34`, `VIN`, `3V3`, `GND`) beeps against its matching pin on the ESP32 header.
-    2. Build the [USB bench wiring](/outdoor-node/bench-wiring) on an 830-point breadboard, including the 1 kOhm / 2 kOhm Echo divider (`2.2 kOhm` in parallel with `22 kOhm`), the 10 kOhm rain-gauge pull-up on `D27`, and the 100 kOhm / 100 kOhm battery divider stand-in.
+    1. Set your multimeter to continuity mode and verify each terminal you will use (`D5`, `D18`, `D21`, `D22`, `D27`, `D34`, `D35`, `VIN`, `3V3`, `GND`) beeps against its matching pin on the ESP32 header.
+    2. Build the [USB bench wiring](/outdoor-node/bench-wiring) on an 830-point breadboard, including the 1 kOhm / 2 kOhm Echo divider (`2.2 kOhm` in parallel with `22 kOhm`), the 10 kOhm rain-gauge pull-up on `D27`, the 100 kOhm / 100 kOhm battery divider stand-in, and the OLED status display.
     3. Measure the battery-divider junction before attaching `D34`. It must read approximately 2.4 to 2.5 V and stay below 3.3 V.
     4. Compare JSN-SR04T readings against a tape measure for targets at least 25 cm away, and count manual rain-gauge tips against firmware logs.
+    5. Check that the OLED shows **Dist**, **Batt**, and **WiFi**.
   </Step>
 
   <Step title="Configure your router and ESP-NOW link">
@@ -38,11 +39,13 @@ Bringing up the Cistern Water Level Monitor in stages lets you verify every sens
     - **Parallel 18650 holder:** Measure each cell first to verify they are within ~0.1 V of each other. With both cells installed, the holder leads must read **at most 4.2 V**. A series-wired holder reads 7 to 8.4 V and destroys the TP4056.
     - **Solar panel:** Check open-circuit voltage in full sun and confirm it stays **at most 6.0 V** (the TP4056 absolute maximum is 6.5 V).
     - **Pololu U3V16F5 regulator:** Solder header pins first and double-check VIN/GND polarity (there is no reverse-polarity protection). With 3.7 to 4.2 V on VIN and no load, VOUT must read **4.8 to 5.2 V**.
-    - **Deep-sleep current:** Connect the ESP32 and measure current in series with the battery. Expect roughly 15 to 20 mA asleep with the dev-board regulator, power LED, and JSN-SR04T idle draw.
+    - **Solar-sense divider:** The midpoint must read **at most 3.0 V** in full sun.
+    - **Charging indicator:** Connect the ESP32 and confirm the **Batt** line on the status display flashes in sun and stops when you cover the panel.
+    - **Deep-sleep current:** Measure current in series with the battery. Expect roughly 15 to 20 mA asleep with the dev-board regulator, power LED, and JSN-SR04T idle draw.
   </Step>
 
   <Step title="Solder the EPLZON junction board">
-    Keep the ESP32 in its screw-terminal adapter and mount the TP4056 and Pololu U3V16F5 directly on the enclosure plate. Build a single EPLZON 2.0" x 1.5" solderable mini breadboard to hold all six resistors, one ground bridge, and shared 5 V, 3.3 V, and GND rails. Follow the hole-by-hole map in [Field power and assembly](/outdoor-node/field-power-assembly).
+    Keep the ESP32 in its screw-terminal adapter and mount the TP4056 and Pololu U3V16F5 directly on the enclosure plate. Build a single EPLZON 2.0" x 1.5" solderable mini breadboard to hold all eight resistors, one ground bridge, and shared 5 V, 3.3 V, and GND rails. Follow the hole-by-hole map in [Field power and assembly](/outdoor-node/field-power-assembly).
   </Step>
 
   <Step title="Mount the ultrasonic transducer">
@@ -50,7 +53,7 @@ Bringing up the Cistern Water Level Monitor in stages lets you verify every sens
   </Step>
 
   <Step title="Weatherproof the outdoor enclosure">
-    Drill three 1/2-inch (12.5 mm) holes in the RTHIEAI IP67 junction box for the PG7 nylon cable glands (solar panel cable, ultrasonic probe cable, and rain-gauge cable). Mount the ESP32 screw-terminal adapter, junction board, TP4056, U3V16F5, and parallel 18650 holder on the internal mounting plate, then seal all cable gland entries with silicone sealant.
+    Drill three 1/2-inch (12.5 mm) holes in the RTHIEAI IP67 junction box for the PG7 nylon cable glands (solar panel cable, ultrasonic probe cable, and rain-gauge cable). Mount the ESP32 screw-terminal adapter, junction board, TP4056, U3V16F5, and parallel 18650 holder on the internal mounting plate. Leave the ESP32's `BOOT` button easy to reach, mount the OLED facing the clear lid, then seal all cable gland entries with silicone sealant.
   </Step>
 </Steps>
 
