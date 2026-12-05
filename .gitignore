@@ -4,5 +4,14 @@
 .vscode/launch.json
 .vscode/ipch
 .DS_Store
+
+# Local Wi-Fi credentials
+include/secrets.h
 .DS_Store
+
+# Local Wi-Fi credentials
+include/secrets.h
 .DS_Store
+
+# Local Wi-Fi credentials
+include/secrets.h
