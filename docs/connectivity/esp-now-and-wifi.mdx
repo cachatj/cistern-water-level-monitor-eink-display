@@ -9,13 +9,14 @@ Only the indoor CrowPanel joins your home Wi-Fi network. The outdoor ESP32 commu
 
 ## Network requirements
 
-Configure your router and firmware to satisfy five link rules:
+Configure your router and firmware to satisfy these link rules:
 
 1. **2.4 GHz band required:** ESP32 radios support 2.4 GHz only. Your IoT SSID must broadcast on 2.4 GHz (a shared dual-band SSID that includes 2.4 GHz works).
 2. **Fixed Wi-Fi channel (1, 6, or 11):** Disable automatic channel selection on your router's 2.4 GHz radio and lock it to channel **1**, **6**, or **11**. While joined to Wi-Fi, the CrowPanel radio stays locked to the router's channel, and ESP-NOW packets only arrive when the outdoor sender transmits on that same channel.
 3. **Outdoor channel-scan recovery:** If an ESP-NOW transmission fails (for example, after a router change), the outdoor node scans for the IoT SSID to discover the new channel without joining the network.
 4. **CrowPanel MAC pairing:** When the CrowPanel boots and joins Wi-Fi, record its MAC address and configure it as the ESP-NOW peer address in the outdoor node's `include/secrets.h`.
 5. **Disable Wi-Fi power saving on the receiver:** Call `WiFi.setSleep(false)` on the USB-powered CrowPanel so its radio does not sleep between beacons and drop incoming ESP-NOW packets.
+6. **Status display WiFi line:** The outdoor node's OLED shows the network name when the CrowPanel acknowledged its last ESP-NOW packet, and `None` when it didn't. The CrowPanel only listens on the router's channel while it is joined to that network, so an acknowledgment means the readings are reaching your home network.
 
 ## Keeping credentials out of version control
 
@@ -49,9 +50,18 @@ The indoor CrowPanel's `onDataRecv()` callback in `src/main.cpp` deserializes in
 
 ## Outdoor node firmware requirements
 
-When building or updating the outdoor ESP32 publisher firmware (`esp_now.h`, `esp_wifi.h`, `ArduinoJson`, and bench-only `Adafruit_SSD1306` + `Adafruit_GFX`), follow these hardware-specific rules:
+When building or updating the outdoor ESP32 publisher firmware (`esp_now.h`, `esp_wifi.h`, `ArduinoJson`, and `Adafruit_SSD1306` + `Adafruit_GFX` for the OLED status display), follow these hardware-specific rules:
 
 - **JSN-SR04T ultrasonic timing:** Hold `Trig` (GPIO 5) `HIGH` for **20 us** (longer than the standard HC-SR04's 10 us pulse) and discard readings under **~25 cm** (sensor blind zone).
 - **Rain gauge deep-sleep wake (`GPIO 27`):** Configure `ext0` wake on GPIO 27 going `LOW` and increment a counter stored in `RTC_DATA_ATTR` memory. Before re-entering deep sleep, wait until GPIO 27 returns `HIGH`, because each reed-switch closure lasts hundreds of milliseconds and would immediately re-trigger wake.
-- **Battery ADC reading (`GPIO 34`):** Compute battery millivolts using `analogReadMilliVolts(34) * 2` to account for the 100 kOhm / 100 kOhm divider on TP4056 `B+`.
+- **Battery ADC reading (`GPIO 34`):** Compute battery millivolts using `analogReadMilliVolts(34) * 2`, averaged over 16 readings, to account for the 100 kOhm / 100 kOhm divider on TP4056 `B+`.
+- **Battery percentage:** Interpolate the 18650 resting-voltage table below. It's an estimate, and it reads high while charging.
+
+  | Volts | 3.00 | 3.45 | 3.68 | 3.74 | 3.77 | 3.79 | 3.82 | 3.87 | 3.92 | 3.98 | 4.06 | 4.20 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | % | 0 | 5 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 |
+
+- **Charging detection (`GPIO 35`):** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads at least 4.5 V and the battery reads under 4.15 V.
+- **Status display:** Show the OLED for 60 seconds after the `BOOT` button (GPIO 0, `ext1` wake on `LOW`) is pressed and after first power-up. Timer and rain wakes leave it off. Send `SSD1306_DISPLAYOFF` before deep sleep. The layout shows **Dist** in cm, **Batt** in % with the voltage in small text, and **WiFi**. **Batt** flashes about once a second while charging. **WiFi** shows `WIFI_SSID` when the CrowPanel acknowledged the last ESP-NOW packet, otherwise `None`.
+- **Use `BOOT`, not `EN`:** `EN` resets the chip and clears the rain count held since the last report.
 - **Rainfall calibration:** The MISOL vendor specification is **0.3 mm per tip**, while `loadTrendDataFromSD()` in `src/main.cpp` currently multiplies `dailyRainTips` by **0.2794 mm per tip** (0.011 inches). Pour a measured volume of water through your gauge to calibrate the exact factor and keep both nodes consistent.

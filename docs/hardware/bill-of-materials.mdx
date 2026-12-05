@@ -1,30 +1,30 @@
 ---
 title: "Hardware manifest and design changes"
 sidebarTitle: "Bill of materials"
-description: "Complete hardware bill of materials for the outdoor ESP32 node and indoor CrowPanel display, arrival checks, and six key schematic revisions."
+description: "Complete hardware bill of materials for the outdoor ESP32 node and indoor CrowPanel display, arrival checks, and seven key schematic revisions."
 keywords: ["bill of materials", "hardware", "ESP32", "CrowPanel", "JSN-SR04T", "TP4056", "Pololu U3V16F5", "MISOL"]
 ---
 
-The Cistern Water Level Monitor uses off-the-shelf development boards, waterproof outdoor sensors, a 5 V USB solar panel, and a single solderable mini breadboard as a field junction board. Review every part specification and the six electrical design updates below before assembling your hardware.
+The Cistern Water Level Monitor uses off-the-shelf development boards, waterproof outdoor sensors, a 5 V USB solar panel, and a single solderable mini breadboard as a field junction board. Review every part specification and the seven electrical design updates below before assembling your hardware.
 
 ## Core components
 
-These parts form the outdoor sensor node, bench debug setup, indoor e-ink dashboard, and weatherproof enclosure.
+These parts form the outdoor sensor node and its status display, the bench setup, the indoor e-ink dashboard, and the weatherproof enclosure.
 
 | Part | Qty | Role | Notes |
 | --- | --- | --- | --- |
 | ELEGOO ESP-32 Development Board (USB-C, CP2102) | 3 | Outdoor publisher (Node 1) | 1 in use, 2 spares |
 | ELECROW CrowPanel ESP32 5.79" E-Paper HMI (272x792, SPI) | 1 | Indoor subscriber (Node 2) | ESP32-S3, USB-C powered |
-| ELEGOO 0.96" OLED (SSD1306, I2C, white) | 3 | Bench-test debug display | Bench only; excluded outdoors to save power |
+| ELEGOO 0.96" OLED (SSD1306, I2C, white) | 3 | Status display inside the outdoor box | 1 in use, 2 spares; off except for 60 s after a BOOT press, so it barely affects the power budget |
 | JSN-SR04T-V3.0 Waterproof Ultrasonic Module (21-600 cm) | 2 | Distance to water surface | 1 spare; 21 to 25 cm blind zone; run at 5 V |
 | MISOL Tipping-Bucket Rain Gauge (weather station spare part) | 1 | Localized rainfall | Reed switch on RJ11 plug; vendor spec 0.3 mm per tip |
 | EverExceed 5W 5V USB Solar Panel (IP65, 9.8 ft cable, 360° bracket) | 1 | Charging source | Security-camera panel terminating in a USB plug |
 | TP4056 Type-C Li-ion Charging Module **with protection** (5 V in, 1 A charge) | 5 | Charges 18650 cells from solar panel | 1 in use, 4 spares; `B+`/`B-` go to cells, `OUT+`/`OUT-` carry protected 3.0 to 4.2 V to load |
-| RTHIEAI IP67 Junction Box (150x100x70 mm) | 1 | Outdoor enclosure | Hinged clear cover, internal mounting plate, wall brackets |
+| RTHIEAI IP67 Junction Box (150x100x70 mm) | 1 | Outdoor enclosure | Hinged clear cover (you read the OLED through it), internal mounting plate, wall brackets |
 | PIONFYNES PG7 Nylon Cable Glands (3 to 6.5 mm cable) | 20 | Weatherproof cable entries | 3 required: solar cable, ultrasonic probe, rain gauge |
 | EPLZON Solderable Mini Breadboard PCB (2.0" x 1.5", 17 columns, rows A-J) | 12 | Field junction board | 1 board holds all resistors and shared 5 V, 3.3 V, and GND rails; 11 spares |
 | ESP32 30-pin screw-terminal adapter | 1 | Holds outdoor ESP32 | Clamps field wires without Dupont jumpers; leave the extra unlabeled top screw on each block empty |
-| DEYUE 1% Metal Film Resistor Kit (0 Ohm to 1 MOhm) | 605 pcs | Dividers and pull-up | Provides 1 kOhm, 2.2 kOhm, 10 kOhm, 22 kOhm, and 100 kOhm; no 2 kOhm value, so 2.0 kOhm is built from 2.2 kOhm and 22 kOhm in parallel |
+| DEYUE 1% Metal Film Resistor Kit (0 Ohm to 1 MOhm) | 605 pcs | Dividers and pull-up | Provides 1 kOhm, 2.2 kOhm, 10 kOhm, 22 kOhm, and 100 kOhm (four 100 kOhm used); no 2 kOhm value, so 2.0 kOhm is built from 2.2 kOhm and 22 kOhm in parallel |
 | TODOELEC 360-pc Dupont Jumper Kit (M-F / M-M / F-F, 10/20/30 cm) | 1 | Bench wiring | Used during USB bench testing |
 
 ## Field power components and arrival checks
@@ -49,13 +49,14 @@ Verify these power-stage parts with a multimeter as soon as they arrive and befo
   **1N5819 Schottky diode (removed):** When the solar panel stops producing current, the TP4056 enters sleep mode and reverse battery drain back through the module is under 2 uA (per the TP4056 datasheet). Adding a series diode only wastes roughly 0.3 V of charging headroom.
 </Info>
 
-## Six design changes from earlier schematics
+## Seven design changes from earlier schematics
 
-If you are referencing the original project schematics (`wiring schematic.jpeg` or `wiring schematic 2.jpeg`), note that six electrical and mechanical changes supersede them:
+If you are referencing the original project schematics (`wiring schematic.jpeg` or `wiring schematic 2.jpeg`), note that seven electrical and mechanical changes supersede them:
 
 1. **JSN-SR04T Echo voltage divider:** Powered at 5 V, the Echo pin outputs 5 V pulses, while ESP32 GPIOs tolerate only 3.3 V (3.6 V absolute max). Echo now passes through a 1 kOhm / 2 kOhm divider (~3.33 V) into `D18` (GPIO 18). Because the resistor kit lacks a 2 kOhm resistor, the bottom leg uses a 2.2 kOhm and 22 kOhm resistor in parallel (exact 2.0 kOhm). Using 2.2 kOhm alone puts 3.44 to 3.57 V on the pin, leaving too little safety margin. `Trig` connects directly to `D5` (GPIO 5) because 3.3 V registers reliably as HIGH.
 2. **Regulated 5 V boost stage for VIN and ultrasonic power:** TP4056 `OUT+` outputs raw battery voltage (3.0 to 4.2 V), not 5 V. Feeding that directly to ESP32 `VIN` starves the onboard AMS1117 3.3 V regulator (which requires ~1 V of headroom) and causes brownouts under radio load, while reducing JSN-SR04T range and reliability. Inserting the Pololu U3V16F5 between TP4056 `OUT+` and the 5 V rail makes field power behave identically to USB bench power.
 3. **Solar cable entry without a diode:** The EverExceed panel's USB plug cannot pass through a PG7 cable gland. Cut the plug off, thread the cable through the gland, verify polarity with a multimeter, and solder directly to TP4056 `IN+`/`IN-` without a 1N5819 diode.
 4. **Separate junction board layout:** Because EPLZON boards measure 2.0" x 1.5", the older single-board layout does not fit. The ESP32 stays mounted on its screw-terminal adapter, the TP4056 and U3V16F5 mount as standalone modules, and one EPLZON board acts as a junction board for resistors and shared power rails.
 5. **Rain gauge RJ11 termination and external pull-up:** Cut off the RJ11 plug (the reed switch occupies the two center conductors) and wire an external 10 kOhm pull-up resistor from `D27` (GPIO 27) to 3.3 V so the input remains cleanly defined during deep sleep.
-6. **Bench-only OLED debug display:** An SSD1306 0.96-inch I2C OLED (`D21`/`D22`) was added exclusively for USB bench diagnostics and is removed for outdoor deployment.
+6. **OLED status display in the field build:** The SSD1306 0.96-inch I2C OLED (`D21`/`D22`) is no longer bench-only. It mounts inside the enclosure, behind the clear lid. For 60 seconds after you press the ESP32's `BOOT` button, it shows **Dist** (cm), **Batt** (%, flashing while charging), and **WiFi** (the network name, or `None`). It stays off the rest of the time.
+7. **Solar-sense divider on `D35`:** A 100 kOhm / 100 kOhm divider from TP4056 `IN+` to `D35` (GPIO 35) lets the firmware read the panel voltage, which is how it knows the battery is charging. A panel at 6.0 V gives 3.0 V at the pin. The divider draws from the panel only, never from the cells.
