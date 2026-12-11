@@ -1,94 +1,66 @@
 ---
-title: "Use the CrowPanel admin web page"
-sidebarTitle: "Admin web page"
-description: "Open the CrowPanel admin page on port 8080 to check the cistern and outdoor node, change settings, download CSV history, and update firmware over Wi-Fi."
-keywords: ["admin page", "port 8080", "settings", "OTA", "firmware update", "cistern.local", "CSV download"]
+title: "Use the CrowPanel admin page"
+sidebarTitle: "Admin page"
+description: "Check node and CrowPanel status, chart tank level, water in and out, rain and battery, download the microSD history as CSV, change calibration settings, and update firmware from a browser."
+keywords: ["admin page", "web server", "CSV download", "charts", "OTA", "settings", "calibration"]
 ---
 
-The CrowPanel serves a password-protected admin page on port `8080` of your home network. Use it to check the tank and the outdoor node, change the tank and report settings, download the microSD history, and update the firmware on both nodes without a USB cable. HomeSpan keeps port `80` for Apple Home.
+The CrowPanel serves a small admin page on your local network. The HTML, CSS and JavaScript are built into the firmware (`src/admin_page.h`) and load no external libraries, so the page works without internet access.
 
-## Prerequisites
+## Opening it
 
-- The CrowPanel firmware is built with `ADMIN_USER` and `ADMIN_PASS` in `include/secrets.h`. See [Firmware setup](/indoor-display/firmware-setup#admin-page-and-ota-password).
-- The CrowPanel joined Wi-Fi at boot. The firmware starts the admin page only after a successful Wi-Fi connection.
-- A microSD card is inserted, for the CSV download, the history charts and outdoor node updates.
+- **Address:** `http://cistern.local:8080/`. If `.local` names don't resolve, use the CrowPanel's IP on port 8080; the serial log prints it at boot.
+- **Login:** user `admin`, password `ADMIN_PASS` from `include/secrets.h`.
+- **Port:** 8080, because HomeSpan uses port 80 for HomeKit.
 
-## Open the admin page
-
-When the admin page starts, the serial monitor prints its address:
-
-```text Serial monitor
-Admin page: http://192.168.1.50:8080/
-```
-
-Open that address in a browser on the same network. HomeSpan also advertises the CrowPanel over mDNS as `cistern.local`, so `http://cistern.local:8080/` works on devices that resolve `.local` names. Sign in with your `ADMIN_USER` and `ADMIN_PASS` values. The firmware uses HTTP basic authentication for the page and for every API request.
-
-## What the page shows
+## What it shows
 
 | Section | Contents |
 | --- | --- |
-| **Tank** | Level percentage from the latest report and gallons out of the tank capacity setting |
-| **Battery** | Outdoor battery percentage, battery voltage, solar input voltage and charging state |
-| **Outdoor node** | Time since the last report, reports received and missed (gaps in the node's `seq` counter), node firmware version and settings version |
-| **CrowPanel** | IP address, Wi-Fi signal and channel, uptime, free memory, firmware version and microSD usage |
-| **Charts** | **Tank level (%)**, **Water in and out per day (gallons)**, **Rain per day (inches)** and **Battery voltage (V)**, over **24 h**, **7 days**, **30 days**, **90 days** or **All** |
-| **Recent readings** | The latest rows from `/cistern_history.csv` |
+| **Tank** | Level %, gallons of capacity, distance, and sensor state (measuring, full, or no echo) |
+| **Battery** | %, voltage, solar input voltage, and whether the panel is charging |
+| **Outdoor node** | Last report, reports and missed reports, firmware id, whether the latest settings are applied, update status, MAC address |
+| **CrowPanel** | IP, Wi-Fi signal and channel, uptime, free memory, microSD space, firmware id |
+| **Charts** | Tank level %, water in and out per day (gallons), rain per day (inches), battery voltage. Ranges: 24 h, 7, 30 or 90 days, or all. Hover for exact values. |
+| **Recent readings** | The last 50 rows of the history |
+| **Download CSV** | The whole `/cistern_history.csv` from the microSD |
 
-The charts and the readings table come from `/cistern_history.csv`. Select **Download CSV** to save the whole file. See [Apple Home and logging](/connectivity/apple-home-and-logging#csv-schema-datarecord) for its columns.
+### How water in and out are worked out
 
-## Change settings
+The page takes the logged levels and smooths them with a rolling median of 5. It then books a change only once the level has moved at least 1% from the last booked point. A rise counts as water in and a drop as water out, converted to gallons with the capacity setting and summed per day.
 
-The **Settings** form edits four values. The CrowPanel stores them in its flash (NVS), so they survive restarts.
+The 1% threshold ignores sensor noise but still catches slow daily use, which builds up to 1% over a few hours. Gallons assume the tank has vertical walls.
 
-| Setting | Default | Allowed range | Used by |
-| --- | --- | --- | --- |
-| **Sensor face to full-water line (cm)** | `27.5` | `0` to `80` | Outdoor node, to compute the level percentage |
-| **Report interval (min)** | `15` | `1` to `240` | Outdoor node, as its report interval |
-| **Tank capacity when full (gal)** | `1600` | `50` to `50000` | CrowPanel, to turn the level percentage into gallons and days remaining |
-| **Rain gauge (mm per tip)** | `0.3` | `0.05` to `2` | CrowPanel, to turn rain tips into inches |
+## Settings
 
-Select **Save**. The CrowPanel rejects a value outside its range with an `Out of range` message. Capacity and rain gauge changes apply on the CrowPanel right away. Gap and interval changes reach the outdoor node in the CrowPanel's reply to its next report. Each gap or interval change increases the settings version. The node echoes the version it applied in its reports, and the **Outdoor node** card shows it.
+| Setting | Goes to | Takes effect |
+| --- | --- | --- |
+| Sensor face to full-water line (cm) | Outdoor node | With the node's next report |
+| Report interval (min) | Outdoor node | With the node's next report |
+| Tank capacity when full (gal) | CrowPanel | On the next report |
+| Rain gauge (mm per tip) | CrowPanel | On the next report and chart refresh |
 
-## Update the outdoor node firmware
+Saving node settings bumps a config version (`cv`). The **Outdoor node** card shows "sent on next report" until the node echoes the new version back, then "applied".
 
-The outdoor node has no Wi-Fi connection. The CrowPanel stores the new firmware on its microSD card, and the node downloads it over ESP-NOW.
+## Firmware
 
-<Steps>
-  <Step title="Build the outdoor node firmware">
-    Build the outdoor node project and locate its `.bin` firmware image. The image must be built for the classic ESP32. The CrowPanel rejects other images with `Not an ESP32 (outdoor node) firmware image`.
-  </Step>
-  <Step title="Queue the update">
-    Under **Outdoor node firmware**, choose the `.bin` file and select **Queue update**. The CrowPanel saves it to the microSD card as `/node.bin` and marks the update as queued.
-  </Step>
-  <Step title="Wait for the next report">
-    The CrowPanel sends an update command in its reply to the node's next report. The node downloads the image from the CrowPanel and restarts on the new firmware. The update is complete when the node reports the new firmware version and the last result shows `updated to <version>`.
-  </Step>
-</Steps>
+There are two upload boxes:
 
-If the node reports a failed update three times, the CrowPanel stops offering it and the last result ends with `gave up`. Select **Cancel pending** to withdraw a queued update and delete `/node.bin`.
+- **Outdoor node firmware:** stores the image on the microSD, and the node pulls it over ESP-NOW on its next report.
+- **CrowPanel firmware:** flashes the CrowPanel directly, then restarts it.
 
-<Note>
-  The outdoor node firmware lives in a separate repository and must support this update protocol. See [ESP-NOW and Wi-Fi](/connectivity/esp-now-and-wifi#crowpanel-reply-and-firmware-updates) for the messages it exchanges with the CrowPanel.
-</Note>
+Each box checks that the file is the right chip's image, so the node's firmware can't be flashed onto the CrowPanel or the reverse. The full procedure is in `how_to_update_OTA.md` in the repo root.
 
-## Update the CrowPanel firmware
+## API
 
-You can update the CrowPanel from the admin page or from PlatformIO over Wi-Fi.
+The page uses these endpoints, which also work with `curl -u admin:<ADMIN_PASS>`:
 
-<Tabs>
-  <Tab title="Admin page">
-    1. Build the firmware with `pio run`. PlatformIO writes the image to `.pio/build/esp32-s3-devkitc-1/firmware.bin`.
-    2. Under **CrowPanel firmware**, choose `firmware.bin` and select **Update CrowPanel**.
-    3. The CrowPanel writes the image to its spare app partition, shows `Update OK. Restarting...`, and restarts on the new firmware.
-
-    The CrowPanel rejects images that aren't built for the ESP32-S3 with `Not an ESP32-S3 (CrowPanel) firmware image`.
-  </Tab>
-  <Tab title="PlatformIO OTA">
-    `platformio.ini` includes an `ota` environment that uploads to `cistern.local` through HomeSpan's OTA server, with `ADMIN_PASS` as the OTA password. Export the password, then upload:
-
-    ```bash Upload over Wi-Fi
-    export CISTERN_ADMIN_PASS='<ADMIN_PASS from include/secrets.h>'
-    pio run -e ota -t upload
-    ```
-  </Tab>
-</Tabs>
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/status` | Node, settings, update and CrowPanel status (JSON) |
+| `GET /data.csv` | The history file |
+| `POST /api/settings` | JSON with any of `gap_cm`, `interval_min`, `capacity_gal`, `mm_per_tip` |
+| `POST /api/node/firmware` | Multipart upload (`firmware` field) of the node image, queued for the next report |
+| `POST /api/node/cancel` | Cancel a queued node update |
+| `GET /node.bin` | Download the queued node image |
+| `POST /api/update` | Multipart upload of a CrowPanel image, flashed, then the CrowPanel restarts |
