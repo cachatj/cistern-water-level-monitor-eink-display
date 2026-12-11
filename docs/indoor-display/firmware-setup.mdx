@@ -21,7 +21,18 @@ lib_deps =
 	zinggjm/GxEPD2@^1.6.9
 	bblanchon/ArduinoJson@^7.0.4
 	homespan/HomeSpan@^1.9.1
+
+; Over-the-air upload to the CrowPanel (HomeSpan's OTA server, password = ADMIN_PASS).
+;   export CISTERN_ADMIN_PASS='<ADMIN_PASS from include/secrets.h>'
+;   pio run -e ota -t upload
+[env:ota]
+extends = env:esp32-s3-devkitc-1
+upload_protocol = espota
+upload_port = cistern.local
+upload_flags = --auth=${sysenv.CISTERN_ADMIN_PASS}
 ```
+
+The `ota` environment uploads new firmware over Wi-Fi once the CrowPanel is running. See [Update the CrowPanel firmware](/indoor-display/admin-page#update-the-crowpanel-firmware).
 
 ## CrowPanel SPI and microSD pin mapping
 
@@ -51,6 +62,7 @@ lib_deps =
     | `SD_SCK` | 39 | HSPI clock |
     | `SD_MOSI` | 40 | HSPI MOSI |
     | `SD_MISO` | 13 | HSPI MISO |
+    | `SD_PWR` | 42 | microSD slot power (driven `HIGH` before mounting) |
   </Tab>
 </Tabs>
 
@@ -74,13 +86,24 @@ Before building and flashing `src/main.cpp`, review these three configuration ar
 2. **Disable Wi-Fi power saving:** Call `WiFi.setSleep(false);` on the CrowPanel so the radio does not miss incoming ESP-NOW packets while joined to Wi-Fi. Because the CrowPanel runs continuously on USB-C power, the extra radio draw has no battery impact.
 3. **NTP timezone rule:** After Wi-Fi connects, `setup()` synchronizes the system clock against `pool.ntp.org` and `time.nist.gov` using the POSIX timezone string `"EST5EDT,M3.2.0,M11.1.0"` (Eastern Standard / Daylight Time). Adjust that string in `src/main.cpp` if your cistern is in a different timezone.
 
+## Admin page and OTA password
+
+The [admin web page](/indoor-display/admin-page) and HomeSpan's OTA server read their credentials from `include/secrets.h`. Add both values next to your Wi-Fi credentials:
+
+```cpp include/secrets.h
+#define ADMIN_USER    "admin"
+#define ADMIN_PASS    "change-me"   // admin page (port 8080) and CrowPanel OTA
+```
+
+The build fails if `ADMIN_PASS` is missing. `ADMIN_USER` defaults to `admin` when you leave it out. Choose your own password before you flash, because anyone on your network who knows it can change settings and replace the firmware.
+
 ## Tank calibration constants
 
 The indoor firmware currently uses three compile-time calibration constants in `src/main.cpp`. Update them to match your physical tank geometry and household consumption:
 
 | Constant / field | Default in `src/main.cpp` | Purpose |
 | --- | --- | --- |
-| `capacityGallons` | `1600` | Full tank volume in gallons |
+| `capacityGallons` | `1600` | Full tank volume in gallons. Set it with **Tank capacity when full (gal)** on the [admin page](/indoor-display/admin-page#change-settings), which overrides this default. |
 | `dailyUse` | `45` | Estimated average daily consumption in gallons/day |
 | Empty distance | `153.0f` cm | Sensor-to-bottom distance when empty (`0%`) |
 | Full distance | `25.0f` cm | Sensor-to-overflow distance (`100%`, above blind zone) |
@@ -95,4 +118,4 @@ pio run --target upload
 pio device monitor --baud 115200
 ```
 
-On boot, the serial monitor prints the microSD mount status, the CrowPanel IP address, NTP clock synchronization status, ESP-NOW initialization, and HomeSpan startup logs. Record the CrowPanel's Wi-Fi MAC address and router channel to pair the outdoor node.
+On boot, the serial monitor prints the microSD mount status, the CrowPanel IP address, NTP clock synchronization status, the admin page address, ESP-NOW initialization, and HomeSpan startup logs. Record the CrowPanel's Wi-Fi MAC address and router channel to pair the outdoor node.

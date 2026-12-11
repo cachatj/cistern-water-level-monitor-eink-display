@@ -9,7 +9,7 @@ In addition to refreshing the e-ink screen, the indoor CrowPanel ESP32-S3 bridge
 
 ## Apple Home integration via HomeSpan
 
-During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.begin(Category::Sensors, "Cistern Gateway")`) and registers a single `CisternHomeKitDevice` accessory, polling `homeSpan.poll()` continuously in `loop()`.
+During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.begin(Category::Sensors, "Cistern Gateway", "cistern")`) and registers a single `CisternHomeKitDevice` accessory, polling `homeSpan.poll()` continuously in `loop()`. HomeSpan also advertises the CrowPanel over mDNS as `cistern.local` and runs the OTA server that the PlatformIO `ota` environment uploads to.
 
 ### Accessory identity and services
 
@@ -26,24 +26,34 @@ During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.beg
 
 ## microSD CSV logging
 
-Every valid ESP-NOW reading appends one comma-separated line to `/cistern_history.csv` on the microSD card mounted on HSPI (`SD_CS` GPIO 10). If `/cistern_history.csv` does not yet exist, `logDataToSD()` creates it with a header row before writing the first record.
+Every ESP-NOW report appends one comma-separated line to `/cistern_history.csv` on the microSD card mounted on HSPI (`SD_CS` GPIO 10). At boot and before each write, the firmware checks that the file starts with the header row. It creates a missing file with the header, and adds the header in front of existing rows that lack one. You can download the file from the [admin web page](/indoor-display/admin-page) with **Download CSV**.
 
 ### CSV schema (`DataRecord`)
 
 ```csv /cistern_history.csv
-measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips
-1764504000,64.5,1104,69,92,14.2,3
+measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips,level_state,batt_v,solar_v,charging,seq,node_fw
+1764504000,64.5,1104,69,92,14.2,3,0,4.02,5.31,1,1287,3f9a1c2e
 ```
 
 | Column | C++ type (`DataRecord`) | Format / unit | Description |
 | --- | --- | --- | --- |
 | `measured_on` | `uint32_t` | UNIX epoch seconds | NTP-synchronized local epoch timestamp from `time(nullptr)` |
 | `water_surface_dist_cm` | `float` | 1 decimal place (cm) | Raw ultrasonic distance reported in the ESP-NOW packet |
-| `estimated_gallons` | `uint32_t` | Whole gallons | Calculated as `(cistern_percentage / 100.0) * 1600` |
+| `estimated_gallons` | `uint32_t` | Whole gallons | Calculated as `(cistern_percentage / 100.0) * capacity`, where capacity is the **Tank capacity when full (gal)** admin setting (default `1600`) |
 | `cistern_percentage` | `uint8_t` | `0` to `100` | Clamped whole percentage between `153 cm` (empty) and `25 cm` (full) |
 | `battery_percentage` | `uint8_t` | Whole percentage | Outdoor battery reading cast to integer |
 | `temp_c` | `float` | 1 decimal place (°C) | Temperature reading (defaults to `-127.0` if sensor absent) |
 | `rain_tips` | `uint16_t` | Integer count | Rain-gauge tips received in the packet |
+| `level_state` | `uint8_t` | `0`, `1` or `2` | `0` measured, `1` full (water in the sensor's blind zone), `2` no echo |
+| `batt_v` | `float` | 2 decimal places (V) | Outdoor battery voltage from the packet's `batt_v` (`0.00` if omitted) |
+| `solar_v` | `float` | 2 decimal places (V) | Solar panel voltage from the packet's `solar_v` (`0.00` if omitted) |
+| `charging` | `bool` | `1` or `0` | Charging state from the packet's `charging` |
+| `seq` | `int32_t` | Integer | Outdoor node report counter from the packet's `seq` (`-1` if omitted) |
+| `node_fw` | `char[9]` | Up to 8 characters | Outdoor node firmware version from the packet's `fw` |
+
+<Note>
+  A card that already holds `/cistern_history.csv` from older firmware keeps its 7-column header, and new rows are appended with 13 columns. Rename or delete the old file to start a log with the 13-column header.
+</Note>
 
 ## 7-day trend aggregation
 

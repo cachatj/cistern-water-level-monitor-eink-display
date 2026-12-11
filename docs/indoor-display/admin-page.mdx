@@ -1,0 +1,94 @@
+---
+title: "Use the CrowPanel admin web page"
+sidebarTitle: "Admin web page"
+description: "Open the CrowPanel admin page on port 8080 to check the cistern and outdoor node, change settings, download CSV history, and update firmware over Wi-Fi."
+keywords: ["admin page", "port 8080", "settings", "OTA", "firmware update", "cistern.local", "CSV download"]
+---
+
+The CrowPanel serves a password-protected admin page on port `8080` of your home network. Use it to check the tank and the outdoor node, change the tank and report settings, download the microSD history, and update the firmware on both nodes without a USB cable. HomeSpan keeps port `80` for Apple Home.
+
+## Prerequisites
+
+- The CrowPanel firmware is built with `ADMIN_USER` and `ADMIN_PASS` in `include/secrets.h`. See [Firmware setup](/indoor-display/firmware-setup#admin-page-and-ota-password).
+- The CrowPanel joined Wi-Fi at boot. The firmware starts the admin page only after a successful Wi-Fi connection.
+- A microSD card is inserted, for the CSV download, the history charts and outdoor node updates.
+
+## Open the admin page
+
+When the admin page starts, the serial monitor prints its address:
+
+```text Serial monitor
+Admin page: http://192.168.1.50:8080/
+```
+
+Open that address in a browser on the same network. HomeSpan also advertises the CrowPanel over mDNS as `cistern.local`, so `http://cistern.local:8080/` works on devices that resolve `.local` names. Sign in with your `ADMIN_USER` and `ADMIN_PASS` values. The firmware uses HTTP basic authentication for the page and for every API request.
+
+## What the page shows
+
+| Section | Contents |
+| --- | --- |
+| **Tank** | Level percentage from the latest report and gallons out of the tank capacity setting |
+| **Battery** | Outdoor battery percentage, battery voltage, solar input voltage and charging state |
+| **Outdoor node** | Time since the last report, reports received and missed (gaps in the node's `seq` counter), node firmware version and settings version |
+| **CrowPanel** | IP address, Wi-Fi signal and channel, uptime, free memory, firmware version and microSD usage |
+| **Charts** | **Tank level (%)**, **Water in and out per day (gallons)**, **Rain per day (inches)** and **Battery voltage (V)**, over **24 h**, **7 days**, **30 days**, **90 days** or **All** |
+| **Recent readings** | The latest rows from `/cistern_history.csv` |
+
+The charts and the readings table come from `/cistern_history.csv`. Select **Download CSV** to save the whole file. See [Apple Home and logging](/connectivity/apple-home-and-logging#csv-schema-datarecord) for its columns.
+
+## Change settings
+
+The **Settings** form edits four values. The CrowPanel stores them in its flash (NVS), so they survive restarts.
+
+| Setting | Default | Allowed range | Used by |
+| --- | --- | --- | --- |
+| **Sensor face to full-water line (cm)** | `27.5` | `0` to `80` | Outdoor node, to compute the level percentage |
+| **Report interval (min)** | `15` | `1` to `240` | Outdoor node, as its report interval |
+| **Tank capacity when full (gal)** | `1600` | `50` to `50000` | CrowPanel, to turn the level percentage into gallons and days remaining |
+| **Rain gauge (mm per tip)** | `0.3` | `0.05` to `2` | CrowPanel, to turn rain tips into inches |
+
+Select **Save**. The CrowPanel rejects a value outside its range with an `Out of range` message. Capacity and rain gauge changes apply on the CrowPanel right away. Gap and interval changes reach the outdoor node in the CrowPanel's reply to its next report. Each gap or interval change increases the settings version. The node echoes the version it applied in its reports, and the **Outdoor node** card shows it.
+
+## Update the outdoor node firmware
+
+The outdoor node has no Wi-Fi connection. The CrowPanel stores the new firmware on its microSD card, and the node downloads it over ESP-NOW.
+
+<Steps>
+  <Step title="Build the outdoor node firmware">
+    Build the outdoor node project and locate its `.bin` firmware image. The image must be built for the classic ESP32. The CrowPanel rejects other images with `Not an ESP32 (outdoor node) firmware image`.
+  </Step>
+  <Step title="Queue the update">
+    Under **Outdoor node firmware**, choose the `.bin` file and select **Queue update**. The CrowPanel saves it to the microSD card as `/node.bin` and marks the update as queued.
+  </Step>
+  <Step title="Wait for the next report">
+    The CrowPanel sends an update command in its reply to the node's next report. The node downloads the image from the CrowPanel and restarts on the new firmware. The update is complete when the node reports the new firmware version and the last result shows `updated to <version>`.
+  </Step>
+</Steps>
+
+If the node reports a failed update three times, the CrowPanel stops offering it and the last result ends with `gave up`. Select **Cancel pending** to withdraw a queued update and delete `/node.bin`.
+
+<Note>
+  The outdoor node firmware lives in a separate repository and must support this update protocol. See [ESP-NOW and Wi-Fi](/connectivity/esp-now-and-wifi#crowpanel-reply-and-firmware-updates) for the messages it exchanges with the CrowPanel.
+</Note>
+
+## Update the CrowPanel firmware
+
+You can update the CrowPanel from the admin page or from PlatformIO over Wi-Fi.
+
+<Tabs>
+  <Tab title="Admin page">
+    1. Build the firmware with `pio run`. PlatformIO writes the image to `.pio/build/esp32-s3-devkitc-1/firmware.bin`.
+    2. Under **CrowPanel firmware**, choose `firmware.bin` and select **Update CrowPanel**.
+    3. The CrowPanel writes the image to its spare app partition, shows `Update OK. Restarting...`, and restarts on the new firmware.
+
+    The CrowPanel rejects images that aren't built for the ESP32-S3 with `Not an ESP32-S3 (CrowPanel) firmware image`.
+  </Tab>
+  <Tab title="PlatformIO OTA">
+    `platformio.ini` includes an `ota` environment that uploads to `cistern.local` through HomeSpan's OTA server, with `ADMIN_PASS` as the OTA password. Export the password, then upload:
+
+    ```bash Upload over Wi-Fi
+    export CISTERN_ADMIN_PASS='<ADMIN_PASS from include/secrets.h>'
+    pio run -e ota -t upload
+    ```
+  </Tab>
+</Tabs>
