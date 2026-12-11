@@ -54,7 +54,8 @@
         "icon": "monitor",
         "pages": [
           "indoor-display/firmware-setup",
-          "indoor-display/eink-dashboard"
+          "indoor-display/eink-dashboard",
+          "indoor-display/admin-page"
         ]
       },
       {

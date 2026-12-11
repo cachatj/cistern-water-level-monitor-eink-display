@@ -9,7 +9,18 @@ In addition to refreshing the e-ink screen, the indoor CrowPanel ESP32-S3 bridge
 
 ## Apple Home integration via HomeSpan
 
-During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.begin(Category::Sensors, "Cistern Gateway")`) and registers a single `CisternHomeKitDevice` accessory, polling `homeSpan.poll()` continuously in `loop()`.
+During `setup()`, the firmware starts a HomeSpan accessory server and registers a single `CisternHomeKitDevice` accessory. `loop()` polls `homeSpan.poll()` continuously.
+
+```cpp
+homeSpan.setWifiCredentials(WIFI_SSID, WIFI_PASSWORD);  // required, see below
+homeSpan.setHostNameSuffix("");                        // mDNS name: cistern.local
+homeSpan.enableOTA(ADMIN_PASS);                        // OTA for the CrowPanel
+homeSpan.begin(Category::Sensors, "Cistern Gateway", "cistern");
+```
+
+<Warning>
+  `setWifiCredentials()` is required even though the sketch joins Wi-Fi itself, earlier, for NTP. Without stored credentials, HomeSpan never runs its connect step, so the HomeKit server (port 80), mDNS and OTA never start, and Apple Home can't pair. With them, HomeSpan sees the sketch is already connected and starts those services straight away.
+</Warning>
 
 ### Accessory identity and services
 
@@ -17,8 +28,8 @@ During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.beg
 | --- | --- | --- | --- |
 | `AccessoryInformation` | Manufacturer: `DIY`, Model: `ESP32 Cistern Monitor`, Serial: `CISTERN-01`, Name: `Cistern Monitor` | Static constructor | Identifies the accessory in Apple Home |
 | `HumiditySensor` ("Water Level") | `CurrentRelativeHumidity` (`0` to `100`) | `currentState.percentage` | Represents cistern water level percentage (`0%` to `100%`) |
-| `TemperatureSensor` ("Cistern Temperature") | `CurrentTemperature` | JSON `temp` (Celsius) | Updated only when `temp > -100.0` |
-| `BatteryService` | `BatteryLevel`, `ChargingState(2)`, `StatusLowBattery` | `currentState.batteryLevel` | Sets `StatusLowBattery` to `1` (low) when battery drops below `20%`, otherwise `0` |
+| `TemperatureSensor` ("Cistern Temperature") | `CurrentTemperature` | JSON `temp` (Celsius) | Updated only when `temp > -100.0`. The outdoor node has no temperature sensor, so this stays at 0. |
+| `BatteryService` | `BatteryLevel`, `ChargingState`, `StatusLowBattery` | JSON `battery`, `charging` | `ChargingState` is `1` while the panel charges the cells, otherwise `0`. `StatusLowBattery` is `1` below `20%`. |
 
 <Info>
   HomeKit does not define native sensor types for cistern water level or rainfall. The current CrowPanel firmware maps water level percentage onto a `HumiditySensor` so it appears natively in the Apple Home app, while rainfall is not yet exposed to HomeKit. Google Home integration requires a separate approach and remains an open decision.
@@ -26,32 +37,43 @@ During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.beg
 
 ## microSD CSV logging
 
-Every valid ESP-NOW reading appends one comma-separated line to `/cistern_history.csv` on the microSD card mounted on HSPI (`SD_CS` GPIO 10). If `/cistern_history.csv` does not yet exist, `logDataToSD()` creates it with a header row before writing the first record.
+Every ESP-NOW report appends one line to `/cistern_history.csv` on the microSD card.
+
+**Card wiring:** the slot is on its own HSPI bus: CS GPIO 10, SCK 39, MOSI 40, MISO 13. **GPIO 42 must be driven HIGH to power the slot.** Format the card FAT32, at 32 GB or smaller.
+
+**Header row:** `ensureCsvHeader()` writes the header when the file is created, and also adds one to an existing file that lacks it. `FILE_APPEND` creates a missing file silently, which is why the header can't be left to the open.
+
+The admin page streams this file at `/data.csv`, both for its **Download CSV** button and for its charts.
 
 ### CSV schema (`DataRecord`)
 
 ```csv /cistern_history.csv
-measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips
-1764504000,64.5,1104,69,92,14.2,3
+measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips,level_state,batt_v,solar_v,charging,seq,node_fw
+1797015284,42.8,1424,89,64,-127.0,0,0,3.88,0.28,0,12,b4728b85
 ```
 
-| Column | C++ type (`DataRecord`) | Format / unit | Description |
-| --- | --- | --- | --- |
-| `measured_on` | `uint32_t` | UNIX epoch seconds | NTP-synchronized local epoch timestamp from `time(nullptr)` |
-| `water_surface_dist_cm` | `float` | 1 decimal place (cm) | Raw ultrasonic distance reported in the ESP-NOW packet |
-| `estimated_gallons` | `uint32_t` | Whole gallons | Calculated as `(cistern_percentage / 100.0) * 1600` |
-| `cistern_percentage` | `uint8_t` | `0` to `100` | Clamped whole percentage between `153 cm` (empty) and `25 cm` (full) |
-| `battery_percentage` | `uint8_t` | Whole percentage | Outdoor battery reading cast to integer |
-| `temp_c` | `float` | 1 decimal place (°C) | Temperature reading (defaults to `-127.0` if sensor absent) |
-| `rain_tips` | `uint16_t` | Integer count | Rain-gauge tips received in the packet |
+| Column | Format / unit | Description |
+| --- | --- | --- |
+| `measured_on` | UNIX epoch seconds (UTC) | When the CrowPanel received the report (NTP time) |
+| `water_surface_dist_cm` | cm, 1 decimal | Sensor-to-water distance, or `-1.0` when there was no reading |
+| `estimated_gallons` | whole gallons | `cistern_percentage / 100 × capacity` (capacity is set on the admin page, 1600 by default) |
+| `cistern_percentage` | `0`–`100` | The node's `level_pct`. On a no-echo row it repeats the last known level. |
+| `battery_percentage` | whole % | Outdoor battery estimate |
+| `temp_c` | °C | Always `-127.0` (no temperature sensor) |
+| `rain_tips` | count | Tips since the node's previous acknowledged report |
+| `level_state` | `0` / `1` / `2` | Measured / full (blind zone) / no echo |
+| `batt_v`, `solar_v` | volts, 2 decimals | Battery and panel voltage |
+| `charging` | `0` / `1` | Panel charging the cells |
+| `seq` | int | The node's report counter |
+| `node_fw` | 8 hex chars | Node firmware id at the time of the report |
 
 ## 7-day trend aggregation
 
 On boot (if the microSD card mounts successfully) and after every new packet is logged, `loadTrendDataFromSD()` scans `/cistern_history.csv` and buckets rows into seven local midnight-to-midnight windows ending on today:
 
 1. **Daily water level (`trend[0..6]`):** Uses the latest `cistern_percentage` recorded within each day's 24-hour window.
-2. **Daily rainfall (`rain[0..6]`):** Sums all `rain_tips` recorded in that day's window and stores `dailyRainTips * 0.2794 * 10` (tenths of a millimeter) to scale the hatched rain bars on the right-hand chart.
-3. **Daily weather icon (`weather[0..6]`):** Assigns rain cloud (`2`) above `2.0 mm`, partly cloudy (`3`) above `0.1 mm`, and sun (`0`) otherwise.
+2. **Daily rainfall (`rain[0..6]`):** Sums all `rain_tips` in that day's window and converts them with the admin page's mm-per-tip setting (0.3 mm by default). The result is stored in hundredths of an inch for the rain bars.
+3. **Daily weather icon (`weather[0..6]`):** Rain cloud (`2`) above 0.08 in, partly cloudy (`3`) above 0.005 in, sun (`0`) otherwise.
 
 <Tip>
   Because `loadTrendDataFromSD()` depends on local midnight boundaries from `localtime_r()`, NTP synchronization over Wi-Fi is required for accurate 7-day bucketing. If Wi-Fi is unavailable on boot, the display still boots in offline mode and renders live packets with `"NTP Error"` in the timestamp footer.

@@ -8,8 +8,12 @@ The project is split into two primary nodes:
 *   **Node 1 (Outdoor Publisher):** A solar-powered ELEGOO ESP32.
     *   It collects sensor data, spends most of its time in deep sleep to save power, and sends JSON payloads to Node 2 over **ESP-NOW only**.
     *   It never joins Wi-Fi, because connecting to a router on every wake would drain the battery, and a sleeping device can't answer HomeKit.
-    *   A 0.96" OLED inside the enclosure, behind the clear lid, is its **status display**. Press the ESP32's BOOT button and it shows distance, battery % (flashing while charging) and the Wi-Fi link for 60 seconds.
-*   **Node 2 (Indoor Subscriber and Wi-Fi Bridge):** An ELECROW CrowPanel 5.79" E-Ink Display (ESP32-S3), powered over USB and always on. It receives Node 1's ESP-NOW payloads and updates the dashboard. It also stays joined to the home 2.4 GHz IoT Wi-Fi network and publishes the readings to Apple Home through HomeSpan.
+    *   A 0.96" OLED inside the enclosure, behind the clear lid, is its **status display**. Press the ESP32's BOOT button and it shows tank %, battery % (flashing while charging) and the Wi-Fi link for 60 seconds.
+    *   It works out the tank level itself and sends it as `level_pct`. It also gets its settings and firmware updates from the CrowPanel over ESP-NOW.
+*   **Node 2 (Indoor Subscriber and Wi-Fi Bridge):** An ELECROW CrowPanel 5.79" E-Ink Display (ESP32-S3), powered over USB and always on.
+    *   It receives Node 1's ESP-NOW payloads, updates the dashboard and logs every reading to its microSD card.
+    *   It stays joined to the home 2.4 GHz IoT Wi-Fi network and publishes the readings to Apple Home through HomeSpan.
+    *   It serves an **admin web page** at `http://cistern.local:8080/`, with status, charts, the CSV download, settings and firmware updates for both boards. See [Admin Page](#admin-page-crowpanel) and [how_to_update_OTA.md](how_to_update_OTA.md).
 
 ## Network Setup (Wi-Fi and ESP-NOW)
 
@@ -26,7 +30,10 @@ Only the CrowPanel joins Wi-Fi. The outdoor node talks to it over ESP-NOW, a dir
     *   Commit a `secrets.example.h` with placeholder values instead.
 5.  **Reliable receiving:** On the CrowPanel, turn off Wi-Fi power saving with `WiFi.setSleep(false)`. Otherwise it can miss ESP-NOW packets. It runs on USB power, so the extra draw doesn't matter.
 6.  **Smart-home apps:** HomeSpan works with Apple Home only. Google Home support needs a different approach and is an open decision.
-7.  **Status display's WiFi line:** The outdoor node shows the network name when the CrowPanel acknowledged its last ESP-NOW packet, and `None` when it didn't. The CrowPanel only listens on the router's channel while it is joined to that network, so an acknowledgment means the readings are reaching the home network.
+7.  **Separate subnets:** The router puts devices on this SSID onto more than one subnet. The CrowPanel gets 192.168.194.x and the node gets 192.168.251.x, and traffic between them is blocked.
+    *   ESP-NOW doesn't go through the router, so it isn't affected.
+    *   This is why node firmware updates travel over ESP-NOW and not HTTP.
+8.  **Status display's WiFi line:** The outdoor node shows the network name when the CrowPanel acknowledged its last ESP-NOW packet, and `None` when it didn't. The CrowPanel only listens on the router's channel while it is joined to that network, so an acknowledgment means the readings are reaching the home network.
 
 ## Hardware Manifest
 
@@ -162,17 +169,35 @@ Sensor and OLED wiring is identical to the bench test.
 ## Software Requirements
 
 ### Outdoor Node (ESP32)
-*   **ESP-NOW (`esp_now.h`, `esp_wifi.h`):** Sends readings straight to the CrowPanel on the router's channel. The node never joins Wi-Fi.
+*   **ESP-NOW (`esp_now.h`, `esp_wifi.h`):** Sends readings straight to the CrowPanel on the router's channel, then listens about 300 ms for the CrowPanel's reply. The node never joins Wi-Fi.
 *   **ArduinoJSON:** For packing sensor data into a structured payload.
 *   **Adafruit_SSD1306 + Adafruit_GFX:** The OLED status display, bench and field.
+*   **Preferences (NVS):** Keeps the settings received from the CrowPanel through power loss.
+*   **`lib/node_ota`:** Pulls a firmware update from the CrowPanel over ESP-NOW and flashes it with the Arduino `Update` library.
+
+**Wake Cycle:**
+*   **Timer:** Every 15 minutes by default (set on the admin page). Reads battery, solar and tank level, sends the report, applies the reply, then sleeps.
+*   **Rain gauge tip:** D27 going LOW (`ext0`). Counts the tip and goes straight back to sleep, without readings or radio.
+*   **BOOT button (GPIO 0, `ext1`) or power-up:** Sends one report, then shows the OLED status screen for 60 seconds, with new readings every 5 seconds.
 
 **Firmware Notes:**
-*   **JSN-SR04T:** Hold Trig HIGH for 20 µs. Discard readings under ~25 cm (blind zone).
+*   **JSN-SR04T:**
+    *   Hold Trig HIGH for 20 µs. Take a median of 5 pings, 60 ms apart.
+    *   Readings under 20 cm (blind zone) count as full.
+    *   Readings beyond the tank bottom plus 30 cm are stray echoes.
+*   **Tank level:**
+    *   Full water is **134 cm** (53 in) deep. The sensor face sits a gap above the full-water line, measured at 25–30 cm and set to **27.5 cm** on the admin page.
+    *   Water depth = (134 + gap) − distance, and % = depth ÷ 134.
+    *   **No echo** counts as 100% only if the last good reading was within 10 cm of the full line. Otherwise the node reports `"level":"error"`, and the CrowPanel keeps the last known level.
 *   **Rain Gauge:**
-    *   Wake on GPIO 27 going LOW (ext0) and count the tip in an `RTC_DATA_ATTR` variable.
+    *   Count each tip in an `RTC_DATA_ATTR` variable.
     *   Wait for the pin to return HIGH before sleeping again, because each closure lasts hundreds of milliseconds.
-    *   Start at 0.3 mm per tip, then calibrate by pouring a measured volume of water through the gauge.
-*   **Battery:** `analogReadMilliVolts(34) * 2`, averaged over 16 readings.
+    *   Tips are cleared only after the CrowPanel acknowledges the report that carried them, so a failed send loses no rain.
+    *   0.3 mm per tip by default. Calibrate it on the admin page after pouring a measured volume of water through the gauge.
+*   **Battery:**
+    *   Take 32 readings of `analogReadMilliVolts(34)`, drop the 8 highest and 8 lowest, average the rest and multiply by 2.
+    *   The voltage is then smoothed across wakes. The 100 kΩ divider has no filter capacitor, so single readings are noisy.
+    *   Read it first after waking, before the ultrasonic pings and the radio.
 *   **Battery %:** Interpolate the 18650 resting-voltage table below. It's an estimate, and it reads high while charging.
 
     | Volts | 3.00 | 3.45 | 3.68 | 3.74 | 3.77 | 3.79 | 3.82 | 3.87 | 3.92 | 3.98 | 4.06 | 4.20 |
@@ -181,17 +206,83 @@ Sensor and OLED wiring is identical to the bench test.
 
 *   **Charging:** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads ≥4.5 V and the battery reads <4.15 V.
 *   **Status display:**
-    *   **When it shows:** For 60 seconds after the BOOT button (GPIO 0, `ext1` wake on LOW) is pressed, and after first power-up. Timer and rain wakes leave it off.
+    *   **When it shows:** For 60 seconds after the BOOT button is pressed, and after first power-up. Timer and rain wakes leave it off.
     *   **Before deep sleep:** Send `SSD1306_DISPLAYOFF`.
-    *   **Layout:** Dist in cm, Batt in % with the voltage in small text, and WiFi. Batt flashes about once a second while charging. WiFi shows `WIFI_SSID` when the CrowPanel acknowledged the last ESP-NOW packet, otherwise `None`.
+    *   **Layout:**
+        *   **Tank:** % in large text, with the distance in cm (or "full") in small text.
+        *   **Batt:** % with the voltage in small text. Flashes about once a second while charging.
+        *   **WiFi:** `WIFI_SSID` when the CrowPanel acknowledged the last packet, otherwise `None`.
     *   **Use BOOT, not EN:** EN resets the chip and clears the rain count held since the last report.
+
+**Payload (node → CrowPanel, at most 250 bytes):**
+
+```json
+{"seq":12,"distance":42.8,"level_pct":89,"level":"ok","battery":64,"batt_v":3.88,"charging":false,
+ "solar_v":0.28,"rain":0,"fw":"b4728b85","cv":3}
+```
+
+*   **`level`:** `ok`, `full` or `error`.
+*   **`rain`:** tips since the last acknowledged report.
+*   **`fw`:** the first 8 characters of the firmware's md5.
+*   **`cv`:** the settings version the node has applied.
+*   **`ota`:** included once after a failed update, for example `"fail:md5"`.
+
+**Reply (CrowPanel → node):**
+
+```json
+{"cv":3,"gap":27.5,"int":15}
+```
+
+When a node update is queued, the reply also carries `"cmd":"update","size":812672,"md5":"<32 hex>"`.
 
 ### Indoor Node (CrowPanel ESP32-S3)
 *   **GxEPD2:** For driving the e-ink display.
 *   **Adafruit_GFX:** For drawing UI elements, shapes, and text.
-*   **ESP-NOW:** Asynchronous receiver callbacks.
+*   **ESP-NOW:**
+    *   The receive callback only replies to the node and queues the packet.
+    *   `loop()` does the slow work: SD logging, e-paper redraw and HomeKit updates.
 *   **WiFi (Arduino core):** Joins the home 2.4 GHz IoT network, with power saving off.
-*   **HomeSpan:** Publishes the readings to Apple Home. HomeKit has no water-level or rainfall sensor type, so how they appear in the Home app is still to be decided.
+*   **HomeSpan:**
+    *   Publishes the readings to Apple Home, as host `cistern.local` with HomeKit on port 80. It also provides the CrowPanel's OTA server.
+    *   `setWifiCredentials()` is required. Without it, HomeSpan never starts HomeKit.
+    *   HomeKit has no water-level or rainfall sensor type, so the level is shown as humidity %.
+*   **WebServer (port 8080):** The admin page. See below.
+*   **microSD:**
+    *   Pins: CS 10, SCK 39, MOSI 40, MISO 13. **GPIO 42 HIGH powers the slot.**
+    *   Logs `/cistern_history.csv` and stores queued node firmware as `/node.bin`.
+
+## Admin Page (CrowPanel)
+
+Open `http://cistern.local:8080/`, or the CrowPanel's IP on port 8080. Log in as `admin` with `ADMIN_PASS` from the CrowPanel repo's `include/secrets.h`. The page needs no internet access.
+
+*   **Status cards:**
+    *   Tank: %, gallons, distance, sensor state.
+    *   Battery: %, voltage, solar input, charging.
+    *   Outdoor node: last report, reports and missed reports, firmware, settings applied, update status.
+    *   CrowPanel: IP, Wi-Fi signal, uptime, memory, microSD space, firmware.
+*   **Charts** for 24 h, 7, 30 or 90 days, or all: tank level, water in and out per day (gallons), rain per day (inches), battery voltage. Hover for exact values.
+    *   In and out come from level changes. The level is smoothed first, and a change is only counted once it reaches 1%. That filters out sensor noise but still catches slow daily use.
+    *   Gallons assume vertical tank walls.
+*   **Recent readings and Download CSV:** the last 50 rows, and the whole microSD history as a file.
+*   **Settings:**
+    *   **Sent to the node with its next report:** sensor gap (cm) and report interval (min).
+    *   **Used on the CrowPanel:** tank capacity (gal) and rain gauge mm per tip.
+*   **Firmware:** upload new firmware for either board. See [how_to_update_OTA.md](how_to_update_OTA.md).
+
+**CSV columns (`/cistern_history.csv`):**
+
+```
+measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips,level_state,batt_v,solar_v,charging,seq,node_fw
+```
+
+*   **`measured_on`:** Unix time (UTC).
+*   **`level_state`:** `0` measured, `1` full (blind zone), `2` no echo. On a no-echo row the distance is `-1`, and the percentage and gallons repeat the last known level.
+*   **`rain_tips`:** tips since the previous report.
+*   **`temp_c`:** always `-127.0`. There's no temperature sensor.
+
+## Firmware Updates
+
+Both boards update over the air. The CrowPanel takes updates over Wi-Fi. The node gets its updates from the CrowPanel over ESP-NOW. Step-by-step instructions are in **[how_to_update_OTA.md](how_to_update_OTA.md)**.
 
 ## Setup & Deployment
 
@@ -262,6 +353,8 @@ Sensor and OLED wiring is identical to the bench test.
     *   Use red wire for 5V, orange for 3V3 and black for GND, so the strips are easy to tell apart.
     *   The hole-by-hole drawing is `junction-board-layout.png`.
 5.  **Mounting:** Mount the JSN-SR04T transducer at least 25 cm above the highest (overflow) water level, pointing straight down and clear of pipes and walls.
+    *   Measure the gap from the sensor face to the full-water line and enter it on the admin page (Settings → sensor gap). At this install it is 25–30 cm.
+    *   With water at a known depth, check that the admin page's Tank % matches, and adjust the gap if it doesn't.
 6.  **Weatherproofing:**
     *   Drill 1/2" (12.5 mm) holes for three PG7 glands: solar, ultrasonic probe, and rain gauge. The OLED is inside the box and needs no gland.
     *   Mount the ESP32 adapter, junction board, TP4056, U3V16F5 and cell holder on the junction box's mounting plate. Leave the ESP32's BOOT button easy to reach with the lid open.
