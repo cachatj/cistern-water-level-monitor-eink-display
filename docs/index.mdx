@@ -23,8 +23,8 @@ Walk through each stage of a sensor reading from the cistern to the indoor displ
 <Visibility for="agents">
 End-to-end data flow stages:
 1. Outdoor sensor wake: The ELEGOO ESP32 wakes on a timer or GPIO 27 ext0 interrupt from the MISOL rain gauge, triggers the JSN-SR04T for 20 microseconds, reads battery voltage via GPIO 34, and counts rain tips in RTC memory.
-2. ESP-NOW transmit: The outdoor node packs `distance`, `battery`, `temp`, and `rain` into JSON and transmits directly over ESP-NOW on the router's fixed 2.4 GHz channel (1, 6, or 11).
-3. Indoor receive and math: The CrowPanel `onDataRecv` callback parses the JSON, converts ultrasonic distance (25 cm full to 153 cm empty) into water percentage and gallons (1600 gal capacity), and computes `RISING`, `FALLING`, or `STABLE` status.
+2. ESP-NOW transmit: The outdoor node computes the water level percentage from its sensor geometry, packs `level_pct`, `level`, `distance`, `battery`, `charging`, `temp`, and `rain` into JSON, and transmits directly over ESP-NOW on the router's fixed 2.4 GHz channel (1, 6, or 11).
+3. Indoor receive and math: The CrowPanel `onDataRecv` callback parses the JSON, converts `level_pct` into gallons (1600 gal capacity), and computes `RISING`, `FALLING`, or `STABLE` status.
 4. microSD logging and trends: The indoor node appends a timestamped `DataRecord` row to `/cistern_history.csv` on the independent HSPI microSD bus, then reloads the last 7 days of midnight aggregates and rainfall totals.
 5. E-Ink redraw and Apple Home: `drawDashboard` updates the 272x792 monochrome display and hibernates the panel, while HomeSpan updates `HumiditySensor` (water level %), `TemperatureSensor`, and `BatteryService` in Apple Home.
 </Visibility>
@@ -59,14 +59,14 @@ export const SystemFlowStepper = () => {
       node: "Radio · Direct ESP-NOW",
       title: "Send JSON packet",
       detail:
-        "Packs distance, battery, temp, and rain tips into JSON and transmits straight to the CrowPanel MAC address on your router's fixed 2.4 GHz channel (1, 6, or 11) without joining Wi-Fi.",
+        "Computes the level percentage, packs it with the level state, distance, battery, charging state, temp, and rain tips into JSON, and transmits straight to the CrowPanel MAC address on your router's fixed 2.4 GHz channel (1, 6, or 11) without joining Wi-Fi.",
       meta: "Fallback: Scans for router channel if transmission fails",
     },
     {
       node: "Node 2 · CrowPanel ESP32-S3",
       title: "Compute level and status",
       detail:
-        "The onDataRecv callback parses JSON with ArduinoJson, maps 153 cm (empty) to 25 cm (full) onto 0-100% and 1600 gal capacity, estimates days remaining at 45 gal/day, and sets RISING, FALLING, or STABLE.",
+        "The onDataRecv callback parses JSON with ArduinoJson, converts the node's level percentage into gallons of the 1600 gal capacity, estimates days remaining at 45 gal/day, and sets RISING, FALLING, or STABLE.",
       meta: "Wi-Fi stays on 2.4 GHz with NTP sync (EST5EDT)",
     },
     {

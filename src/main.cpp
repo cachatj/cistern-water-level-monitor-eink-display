@@ -56,6 +56,7 @@ struct DashboardState
   int trend[7];          // 0-100, oldest -> newest
   int rain[7];           // rainfall in hundredths of an inch (in * 100)
   uint8_t weather[7];    // 0=sun, 1=cloud-outline, 2=rain, 3=partly-cloudy
+  uint8_t levelState;    // 0=measured, 1=full (water in the sensor's blind zone), 2=sensor error
 };
 
 // Global dashboard state (initialized with placeholders, updated in real-time)
@@ -66,13 +67,14 @@ DashboardState currentState = {
     /* dailyUse       */ 45,   // Estimated average daily use
     /* daysRemaining  */ 0,
     /* change12h      */ 0.0f,
-    /* sensorDistance */ 153.0f, // Empty by default
+    /* sensorDistance */ -1.0f,  // no reading yet
     /* battery        */ 100,
     /* status         */ "STABLE",
     /* updatedAt      */ "Waiting...",
     /* trend          */ {0, 0, 0, 0, 0, 0, 0},
     /* rain           */ {0, 0, 0, 0, 0, 0, 0},
     /* weather        */ {0, 0, 0, 0, 0, 0, 0}, // Sun defaults
+    /* levelState     */ 2,      // no reading yet
 };
 
 // C++ Struct matching the specified microSD CSV schema
@@ -93,6 +95,7 @@ SpanCharacteristic *hkPercentageSensor = nullptr;
 SpanCharacteristic *hkTempSensor = nullptr;
 SpanCharacteristic *hkBatteryLevel = nullptr;
 SpanCharacteristic *hkLowBattery = nullptr;
+SpanCharacteristic *hkChargingState = nullptr;
 
 struct CisternHomeKitDevice : SpanAccessory {
   CisternHomeKitDevice() : SpanAccessory() {
@@ -116,7 +119,7 @@ struct CisternHomeKitDevice : SpanAccessory {
     // Battery Status
     new Service::BatteryService();
     hkBatteryLevel = new Characteristic::BatteryLevel(100);
-    new Characteristic::ChargingState(2); // Not charging / solar buffered
+    hkChargingState = new Characteristic::ChargingState(0); // 0 = not charging, 1 = charging (solar)
     hkLowBattery = new Characteristic::StatusLowBattery(0); // 0 = normal, 1 = low
   }
 };
@@ -541,8 +544,14 @@ void drawDashboard(const DashboardState &s)
     display.setFont(&FreeSans9pt7b);
     display.setCursor(cX, 249);
     display.print("SENSOR: ");
-    display.print(s.sensorDistanceCm, 1);
-    display.print("cm");
+    if (s.levelState == 1) {
+      display.print("full");
+    } else if (s.levelState == 2) {
+      display.print("no echo");
+    } else {
+      display.print(s.sensorDistanceCm, 1);
+      display.print("cm");
+    }
 
     display.setCursor(cX, 266);
     display.print("UPDATED: ");
@@ -590,39 +599,41 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
     return;
   }
   
-  // Extract parsed JSON payload attributes
+  // Extract parsed JSON payload attributes. The outdoor node does the tank
+  // math (it knows the sensor geometry) and sends level_pct directly.
   float distance = doc["distance"] | -1.0f;
-  float batteryVal = doc["battery"] | -1.0f;
+  int levelPct = doc["level_pct"] | -1;
+  const char *level = doc["level"] | "error";
+  int batteryPct = doc["battery"] | -1;
+  bool charging = doc["charging"] | false;
   float temp = doc["temp"] | -127.0f;
-  int rainTips = doc["rain"] | 0;
-  
-  if (distance < 0.0f) {
-    Serial.println("Skipping invalid/empty distance reading.");
-    return;
-  }
-  
-  // 1. Calculate percentage based on 153cm (empty) and 25cm (full) depth boundaries
-  float waterDepth = 153.0f - distance;
-  int percent = (int)((waterDepth / 128.0f) * 100.0f);
-  if (percent > 100) percent = 100;
-  if (percent < 0) percent = 0;
-  
-  // 2. Set Status (Compare with last logged reading)
-  if (percent > currentState.percentage) {
-    currentState.status = "RISING";
-  } else if (percent < currentState.percentage) {
-    currentState.status = "FALLING";
+  int rainTips = doc["rain"] | 0;  // tips since the node's last acknowledged report
+
+  bool levelValid = levelPct >= 0 && strcmp(level, "error") != 0;
+  currentState.levelState = !levelValid ? 2 : (strcmp(level, "full") == 0 ? 1 : 0);
+
+  if (levelValid) {
+    int percent = constrain(levelPct, 0, 100);
+
+    // Status (compare with the last reading)
+    if (percent > currentState.percentage) {
+      currentState.status = "RISING";
+    } else if (percent < currentState.percentage) {
+      currentState.status = "FALLING";
+    } else {
+      currentState.status = "STABLE";
+    }
+
+    currentState.percentage = percent;
+    currentState.sensorDistanceCm = distance;
+    currentState.currentGallons = (int)((percent / 100.0f) * currentState.capacityGallons);
+    currentState.daysRemaining = currentState.currentGallons / currentState.dailyUse;
   } else {
-    currentState.status = "STABLE";
+    // Sensor fault: keep the last known level, but still take battery and rain.
+    Serial.println("Node reports no echo; keeping the last level.");
   }
-  
-  // 3. Compute running aggregates
-  currentState.percentage = percent;
-  currentState.sensorDistanceCm = distance;
-  currentState.batteryLevel = (int)batteryVal;
-  currentState.currentGallons = (int)((percent / 100.0f) * 1600.0f);
-  currentState.daysRemaining = currentState.currentGallons / currentState.dailyUse;
-  
+  if (batteryPct >= 0) currentState.batteryLevel = batteryPct;
+
   // 4. Update timezone clock stamp
   time_t nowTime = time(nullptr);
   struct tm timeInfo;
@@ -637,7 +648,7 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
   // 5. Append telemetry to the microSD CSV
   DataRecord rec;
   rec.measured_on = (uint32_t)nowTime;
-  rec.water_surface_dist_cm = distance;
+  rec.water_surface_dist_cm = levelValid ? distance : -1.0f;
   rec.estimated_gallons = currentState.currentGallons;
   rec.cistern_percentage = currentState.percentage;
   rec.battery_percentage = currentState.batteryLevel;
@@ -659,6 +670,9 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
   }
   if (hkTempSensor && temp > -100.0f) {
     hkTempSensor->setVal(temp);
+  }
+  if (hkChargingState) {
+    hkChargingState->setVal(charging ? 1 : 0);
   }
   if (hkBatteryLevel) {
     hkBatteryLevel->setVal(currentState.batteryLevel);

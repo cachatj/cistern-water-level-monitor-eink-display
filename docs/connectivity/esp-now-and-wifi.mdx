@@ -27,8 +27,11 @@ The indoor CrowPanel's `onDataRecv()` callback in `src/main.cpp` deserializes in
 
 ```json Example ESP-NOW telemetry payload
 {
-  "distance": 64.5,
+  "level_pct": 100,
+  "level": "full",
+  "distance": 22.0,
   "battery": 88,
+  "charging": true,
   "temp": 14.2,
   "rain": 3
 }
@@ -38,14 +41,19 @@ The indoor CrowPanel's `onDataRecv()` callback in `src/main.cpp` deserializes in
 
 | Key | Type | Default if omitted | How the indoor CrowPanel processes it |
 | --- | --- | --- | --- |
-| `distance` | float | `-1.0` | Water surface distance in centimeters from the JSN-SR04T. Packets with `distance < 0.0` are skipped. Mapped from `153.0 cm` (0%) to `25.0 cm` (100%) against a `1600 gal` tank capacity. |
-| `battery` | float / int | `-1.0` | Outdoor battery percentage cast to `int`, displayed in the e-ink footer and published to Apple Home `BatteryService` (triggers low-battery alert below `20%`). |
+| `level_pct` | int | `-1` | Water level percentage computed by the outdoor node from its own sensor geometry. The CrowPanel clamps it to `0` to `100` and derives gallons from `capacityGallons` (`1600`) and days remaining from `dailyUse`. A payload without `level_pct` counts as a sensor error. |
+| `level` | string | `"error"` | Level state from the outdoor node. `"error"` means the sensor got no echo, and `"full"` means the water is in the sensor's blind zone. Any other value counts as a measured reading. |
+| `distance` | float | `-1.0` | Water surface distance in centimeters from the JSN-SR04T, shown in the e-ink `SENSOR` footer and logged to microSD. |
+| `battery` | int | `-1` | Outdoor battery percentage, displayed in the e-ink footer and published to Apple Home `BatteryService` (triggers low-battery alert below `20%`). Values below `0` leave the last battery level unchanged. |
+| `charging` | bool | `false` | Whether the solar panel is charging the cells. Published to Apple Home `BatteryService` as `ChargingState`. |
 | `temp` | float | `-127.0` | Optional cistern temperature in Celsius (for DS18B20 telemetry). Published to Apple Home `TemperatureSensor` only when `temp > -100.0`. |
-| `rain` | int | `0` | Tipping-bucket rain tips for the reporting interval. Stored in `/cistern_history.csv` and summed per day for the 7-day chart and weather icons. |
+| `rain` | int | `0` | Tipping-bucket rain tips since the node's last acknowledged report. Stored in `/cistern_history.csv` and summed per day for the 7-day chart and weather icons. |
 
 <Note>
   The outdoor ESP32 firmware is maintained in a separate repository from this indoor CrowPanel project. Any outdoor firmware that publishes the JSON schema above on the CrowPanel's Wi-Fi channel and MAC address works with `src/main.cpp`.
 </Note>
+
+A reading is valid when `level_pct` is `0` or higher and `level` isn't `"error"`. When a reading is invalid, the CrowPanel keeps the last known level, status and distance, and prints `Node reports no echo; keeping the last level.` on the serial monitor. It still updates battery, rain, temperature and charging state, logs the packet to microSD, and updates Apple Home.
 
 ## Outdoor node firmware requirements
 

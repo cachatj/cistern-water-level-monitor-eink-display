@@ -15,13 +15,13 @@ Adjust the ultrasonic distance, status trend, daily use, outdoor battery level, 
 <EinkDashboardSimulator />
 
 <Note>
-  The simulator uses the exact pixel coordinates, tick scale, capacity (`1600 gal`), depth boundaries (`25 cm` full to `153 cm` empty), and drawing rules from `drawDashboard()` in `src/main.cpp`, with sample 7-day trend and rain data that you can adjust interactively.
+  The simulator uses the exact pixel coordinates, tick scale, capacity (`1600 gal`), and drawing rules from `drawDashboard()` in `src/main.cpp`, with sample 7-day trend and rain data that you can adjust interactively. The outdoor node computes the level percentage from its own sensor geometry. The simulator converts distance to a percentage with example boundaries of `25 cm` full and `153 cm` empty.
 </Note>
 
 <Visibility for="agents">
 The 792x272 monochrome e-ink dashboard in `src/main.cpp` (`drawDashboard`) is divided into three panels separated by vertical 1 px lines at `x = 254` and `x = 474`:
 - Left panel (`x = 0..252`): Rounded cistern graphic (`x = 52, y = 22, w = 132, h = 224`) with a 2 px outline and rounded top and bottom fitting caps, black water fill with rounded bottom corners scaled to `percentage`, right-side 0/25/50/75/100 tick scale, and centered percentage text (`FreeSansBold24pt7b`) that automatically switches from black to white when the water level covers the text center (`numberCenterY >= waterY`).
-- Center panel (`x = 266..468`): `STATUS` header with an upward triangle (`RISING`), downward triangle (`FALLING`), or rounded horizontal bar (`STABLE`), 12-hour delta percentage, horizontal divider, and three stacked metric blocks (`CURRENT`, `DAILY USE`, and a bold `DAYS REMAINING`), plus footer lines for `SENSOR: <distance>cm` and `UPDATED: <time>`.
+- Center panel (`x = 266..468`): `STATUS` header with an upward triangle (`RISING`), downward triangle (`FALLING`), or rounded horizontal bar (`STABLE`), 12-hour delta percentage, horizontal divider, and three stacked metric blocks (`CURRENT`, `DAILY USE`, and a bold `DAYS REMAINING`), plus footer lines for `SENSOR: <distance>cm` (`SENSOR: full` when the water is in the sensor's blind zone, `SENSOR: no echo` on a sensor error or before the first packet) and `UPDATED: <time>`.
 - Right panel (`x = 486..784`): Seven rolling weekday columns ending on today with vector weather icons (filled sun, outline cloud, filled rain cloud, or partly cloudy), a 0-100% dotted-grid chart (`x = 516..778, y = 72..212`) overlaying rounded outline rainfall bars (capped at half chart height, minimum 6 px) behind a 2 px water-level trend line with a round marker on each day, `Level Trend & Rain (in)` label, and footer lines for `Batt: <pct>%` and `ESP32 LINKED`.
 </Visibility>
 
@@ -32,7 +32,7 @@ The 792x272 landscape frame is separated by two vertical divider lines at `x = 2
 | Panel | Horizontal bounds | Key elements rendered by `drawDashboard()` |
 | --- | --- | --- |
 | Left (Tank) | `x = 0` to `252` | Rounded tank outline (`132x224` px) with rounded top and bottom fitting caps, black water fill with rounded bottom corners, 0 to 100% scale ticks, and centered percentage number that inverts to white ink whenever the fill height reaches the center label. |
-| Center (Stats) | `x = 266` to `468` | `STATUS` glyph (`RISING` up-triangle, `FALLING` down-triangle, `STABLE` horizontal bar), 12-hour change percentage, `CURRENT` gallons, `DAILY USE`, `DAYS REMAINING` (or `Empty`), plus `SENSOR` distance in cm and `UPDATED:` timestamp in the footer. |
+| Center (Stats) | `x = 266` to `468` | `STATUS` glyph (`RISING` up-triangle, `FALLING` down-triangle, `STABLE` horizontal bar), 12-hour change percentage, `CURRENT` gallons, `DAILY USE`, `DAYS REMAINING` (or `Empty`), plus `SENSOR` distance in cm (or `full` / `no echo`) and `UPDATED:` timestamp in the footer. |
 | Right (7-Day Chart) | `x = 486` to `784` | Rolling 7-day weekday header (ending on today) with vector weather icons, 0 to 100% dotted horizontal gridlines, rounded outline rainfall bars capped at half chart height, a 2 px water-level trend line with a round marker on each day, `Batt:` percentage, and a solid dot next to `ESP32 LINKED`. |
 
 ## Weather icon thresholds
@@ -48,6 +48,7 @@ When `loadTrendDataFromSD()` aggregates daily tips from `/cistern_history.csv`, 
 
 export const EinkDashboardSimulator = () => {
   const [distance, setDistance] = useState(58);
+  const [sensorState, setSensorState] = useState("measured");
   const [status, setStatus] = useState("RISING");
   const [dailyUse, setDailyUse] = useState(45);
   const [battery, setBattery] = useState(92);
@@ -225,6 +226,33 @@ export const EinkDashboardSimulator = () => {
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 12 }}>
+        <span style={{ opacity: 0.75 }}>Sensor footer:</span>
+        {["measured", "full", "no echo"].map((st) => (
+          <button
+            key={st}
+            type="button"
+            onClick={() => setSensorState(st)}
+            style={{
+              padding: "4px 10px",
+              borderRadius: 6,
+              font: "inherit",
+              fontWeight: 600,
+              cursor: "pointer",
+              color: "inherit",
+              border:
+                sensorState === st
+                  ? "2px solid #0284C7"
+                  : "1px solid rgba(127,127,127,.3)",
+              background:
+                sensorState === st ? "rgba(2,132,199,.14)" : "transparent",
+            }}
+          >
+            {st}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 12 }}>
         <span style={{ opacity: 0.75 }}>Status indicator:</span>
         {["RISING", "STABLE", "FALLING"].map((st) => (
           <button
@@ -360,7 +388,7 @@ export const EinkDashboardSimulator = () => {
             {daysRemaining > 0 ? `~${daysRemaining} days` : "Empty"}
           </text>
 
-          <text x="268" y="249" fontSize="11" fill="#111">SENSOR: {distance.toFixed(1)}cm</text>
+          <text x="268" y="249" fontSize="11" fill="#111">SENSOR: {sensorState === "measured" ? `${distance.toFixed(1)}cm` : sensorState}</text>
           <text x="268" y="266" fontSize="11" fill="#111">UPDATED: 10:42 AM</text>
 
           {/* Vertical Divider 2 */}

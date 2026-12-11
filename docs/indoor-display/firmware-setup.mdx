@@ -76,15 +76,12 @@ Before building and flashing `src/main.cpp`, review these three configuration ar
 
 ## Tank calibration constants
 
-The indoor firmware currently uses three compile-time calibration constants in `src/main.cpp`. Update them to match your physical tank geometry and household consumption:
+The indoor firmware uses two compile-time constants in `src/main.cpp`. Update them to match your tank size and household consumption. The empty and full sensor distances live in the outdoor node's firmware, which sends the computed level percentage to the CrowPanel.
 
 | Constant / field | Default in `src/main.cpp` | Purpose |
 | --- | --- | --- |
 | `capacityGallons` | `1600` | Full tank volume in gallons |
 | `dailyUse` | `45` | Estimated average daily consumption in gallons/day |
-| Empty distance | `153.0f` cm | Sensor-to-bottom distance when empty (`0%`) |
-| Full distance | `25.0f` cm | Sensor-to-overflow distance (`100%`, above blind zone) |
-| Active depth span | `128.0f` cm | Difference between empty (`153 cm`) and full (`25 cm`) |
 
 ## Build, flash, and monitor
 

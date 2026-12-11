@@ -18,7 +18,7 @@ During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.beg
 | `AccessoryInformation` | Manufacturer: `DIY`, Model: `ESP32 Cistern Monitor`, Serial: `CISTERN-01`, Name: `Cistern Monitor` | Static constructor | Identifies the accessory in Apple Home |
 | `HumiditySensor` ("Water Level") | `CurrentRelativeHumidity` (`0` to `100`) | `currentState.percentage` | Represents cistern water level percentage (`0%` to `100%`) |
 | `TemperatureSensor` ("Cistern Temperature") | `CurrentTemperature` | JSON `temp` (Celsius) | Updated only when `temp > -100.0` |
-| `BatteryService` | `BatteryLevel`, `ChargingState(2)`, `StatusLowBattery` | `currentState.batteryLevel` | Sets `StatusLowBattery` to `1` (low) when battery drops below `20%`, otherwise `0` |
+| `BatteryService` | `BatteryLevel`, `ChargingState`, `StatusLowBattery` | `currentState.batteryLevel`, JSON `charging` | Sets `ChargingState` to `1` when `charging` is `true`, otherwise `0`. Sets `StatusLowBattery` to `1` (low) when battery drops below `20%`, otherwise `0` |
 
 <Info>
   HomeKit does not define native sensor types for cistern water level or rainfall. The current CrowPanel firmware maps water level percentage onto a `HumiditySensor` so it appears natively in the Apple Home app, while rainfall is not yet exposed to HomeKit. Google Home integration requires a separate approach and remains an open decision.
@@ -38,9 +38,9 @@ measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_p
 | Column | C++ type (`DataRecord`) | Format / unit | Description |
 | --- | --- | --- | --- |
 | `measured_on` | `uint32_t` | UNIX epoch seconds | NTP-synchronized local epoch timestamp from `time(nullptr)` |
-| `water_surface_dist_cm` | `float` | 1 decimal place (cm) | Raw ultrasonic distance reported in the ESP-NOW packet |
+| `water_surface_dist_cm` | `float` | 1 decimal place (cm) | Raw ultrasonic distance reported in the ESP-NOW packet, or `-1.0` when the reading is invalid (sensor error) |
 | `estimated_gallons` | `uint32_t` | Whole gallons | Calculated as `(cistern_percentage / 100.0) * 1600` |
-| `cistern_percentage` | `uint8_t` | `0` to `100` | Clamped whole percentage between `153 cm` (empty) and `25 cm` (full) |
+| `cistern_percentage` | `uint8_t` | `0` to `100` | Outdoor node's `level_pct`, clamped to `0` to `100`. Keeps the last known level when the reading is invalid. |
 | `battery_percentage` | `uint8_t` | Whole percentage | Outdoor battery reading cast to integer |
 | `temp_c` | `float` | 1 decimal place (°C) | Temperature reading (defaults to `-127.0` if sensor absent) |
 | `rain_tips` | `uint16_t` | Integer count | Rain-gauge tips received in the packet |
