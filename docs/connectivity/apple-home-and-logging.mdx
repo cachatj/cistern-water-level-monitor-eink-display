@@ -26,7 +26,7 @@ During `setup()`, the firmware starts a HomeSpan accessory server (`homeSpan.beg
 
 ## microSD CSV logging
 
-Every valid ESP-NOW reading appends one comma-separated line to `/cistern_history.csv` on the microSD card mounted on HSPI (`SD_CS` GPIO 39). If `/cistern_history.csv` does not yet exist, `logDataToSD()` creates it with a header row before writing the first record.
+Every valid ESP-NOW reading appends one comma-separated line to `/cistern_history.csv` on the microSD card mounted on HSPI (`SD_CS` GPIO 10). If `/cistern_history.csv` does not yet exist, `logDataToSD()` creates it with a header row before writing the first record.
 
 ### CSV schema (`DataRecord`)
 
