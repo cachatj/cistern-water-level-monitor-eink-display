@@ -12,6 +12,8 @@
 #include <SD.h>
 #include <FS.h>
 #include <HomeSpan.h>
+#include "cistern_shared.h"
+#include "admin_web.h"
 
 // ============================================================================
 // Pin maps — defaults match the CrowPanel 5.79" ESP32-S3 E-Paper board.
@@ -25,11 +27,12 @@
 #define EPD_MOSI 11
 #define EPD_PWR 7
 
-// microSD SPI Pins (Independent HSPI bus)
-#define SD_CS 39
-#define SD_SCK 40
-#define SD_MOSI 41
-#define SD_MISO 38
+// microSD SPI Pins (Independent HSPI bus), per the Elecrow wiki and factory firmware
+#define SD_CS 10
+#define SD_SCK 39
+#define SD_MOSI 40
+#define SD_MISO 13
+#define SD_PWR 42   // HIGH powers the microSD slot
 
 // Driver class for the 5.79" / 272 x 792 B/W panel.
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
@@ -54,8 +57,9 @@ struct DashboardState
   String status;         // "RISING" / "FALLING" / "STABLE"
   String updatedAt;      // pre-formatted clock time (e.g., "10:42 AM")
   int trend[7];          // 0-100, oldest -> newest
-  int rain[7];           // 0-100, rain height multiplier (mm * 10)
+  int rain[7];           // rainfall in hundredths of an inch (in * 100)
   uint8_t weather[7];    // 0=sun, 1=cloud-outline, 2=rain, 3=partly-cloudy
+  uint8_t levelState;    // 0=measured, 1=full (water in the sensor's blind zone), 2=sensor error
 };
 
 // Global dashboard state (initialized with placeholders, updated in real-time)
@@ -66,13 +70,14 @@ DashboardState currentState = {
     /* dailyUse       */ 45,   // Estimated average daily use
     /* daysRemaining  */ 0,
     /* change12h      */ 0.0f,
-    /* sensorDistance */ 153.0f, // Empty by default
+    /* sensorDistance */ -1.0f,  // no reading yet
     /* battery        */ 100,
     /* status         */ "STABLE",
     /* updatedAt      */ "Waiting...",
     /* trend          */ {0, 0, 0, 0, 0, 0, 0},
     /* rain           */ {0, 0, 0, 0, 0, 0, 0},
     /* weather        */ {0, 0, 0, 0, 0, 0, 0}, // Sun defaults
+    /* levelState     */ 2,      // no reading yet
 };
 
 // C++ Struct matching the specified microSD CSV schema
@@ -83,7 +88,13 @@ struct DataRecord {
   uint8_t cistern_percentage;    // whole percentage
   uint8_t battery_percentage;    // whole battery percentage
   float temp_c;                  // temperature
-  uint16_t rain_tips;            // cumulative storm tips
+  uint16_t rain_tips;            // tips since the node's previous report
+  uint8_t level_state;           // 0=measured, 1=full (blind zone), 2=no echo
+  float batt_v;
+  float solar_v;
+  bool charging;
+  int32_t seq;
+  char node_fw[9];
 };
 
 // ============================================================================
@@ -93,6 +104,7 @@ SpanCharacteristic *hkPercentageSensor = nullptr;
 SpanCharacteristic *hkTempSensor = nullptr;
 SpanCharacteristic *hkBatteryLevel = nullptr;
 SpanCharacteristic *hkLowBattery = nullptr;
+SpanCharacteristic *hkChargingState = nullptr;
 
 struct CisternHomeKitDevice : SpanAccessory {
   CisternHomeKitDevice() : SpanAccessory() {
@@ -116,7 +128,7 @@ struct CisternHomeKitDevice : SpanAccessory {
     // Battery Status
     new Service::BatteryService();
     hkBatteryLevel = new Characteristic::BatteryLevel(100);
-    new Characteristic::ChargingState(2); // Not charging / solar buffered
+    hkChargingState = new Characteristic::ChargingState(0); // 0 = not charging, 1 = charging (solar)
     hkLowBattery = new Characteristic::StatusLowBattery(0); // 0 = normal, 1 = low
   }
 };
@@ -124,16 +136,44 @@ struct CisternHomeKitDevice : SpanAccessory {
 // ============================================================================
 // microSD Logging & History Management
 // ============================================================================
-void logDataToSD(const DataRecord &record) {
-  File file = SD.open("/cistern_history.csv", FILE_APPEND);
-  if (!file) {
-    // If append fails, attempt to create a new file with headers
-    file = SD.open("/cistern_history.csv", FILE_WRITE);
-    if (file) {
-      file.println("measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips");
+static const char *CSV_HEADER =
+    "measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips,"
+    "level_state,batt_v,solar_v,charging,seq,node_fw";
+
+// Make sure the history file starts with the header row. FILE_APPEND creates a
+// missing file, so the header has to be checked for, not left to the open.
+void ensureCsvHeader() {
+  if (SD.exists(HISTORY_CSV_PATH)) {
+    File f = SD.open(HISTORY_CSV_PATH, FILE_READ);
+    bool hasHeader = f && f.read() == 'm';
+    if (f) f.close();
+    if (hasHeader) return;
+    // Rewrite with the header in front of the existing rows.
+    SD.remove("/history.tmp");
+    SD.rename(HISTORY_CSV_PATH, "/history.tmp");
+    File in = SD.open("/history.tmp", FILE_READ);
+    File out = SD.open(HISTORY_CSV_PATH, FILE_WRITE);
+    if (out) {
+      out.println(CSV_HEADER);
+      uint8_t buf[512];
+      while (in && in.available()) out.write(buf, in.read(buf, sizeof(buf)));
+      out.close();
     }
+    if (in) in.close();
+    SD.remove("/history.tmp");
+    Serial.println("Added the header row to the history CSV.");
+    return;
   }
-  
+  File out = SD.open(HISTORY_CSV_PATH, FILE_WRITE);
+  if (out) {
+    out.println(CSV_HEADER);
+    out.close();
+  }
+}
+
+void logDataToSD(const DataRecord &record) {
+  ensureCsvHeader();
+  File file = SD.open(HISTORY_CSV_PATH, FILE_APPEND);
   if (file) {
     file.print(record.measured_on);
     file.print(",");
@@ -147,7 +187,19 @@ void logDataToSD(const DataRecord &record) {
     file.print(",");
     file.print(record.temp_c, 1);
     file.print(",");
-    file.println(record.rain_tips);
+    file.print(record.rain_tips);
+    file.print(",");
+    file.print(record.level_state);
+    file.print(",");
+    file.print(record.batt_v, 2);
+    file.print(",");
+    file.print(record.solar_v, 2);
+    file.print(",");
+    file.print(record.charging ? 1 : 0);
+    file.print(",");
+    file.print(record.seq);
+    file.print(",");
+    file.println(record.node_fw);
     file.close();
     Serial.println("Data successfully written to microSD CSV.");
   } else {
@@ -157,7 +209,7 @@ void logDataToSD(const DataRecord &record) {
 
 // Parses the CSV file to load the last 7 days of midnight aggregates
 void loadTrendDataFromSD() {
-  File file = SD.open("/cistern_history.csv", FILE_READ);
+  File file = SD.open(HISTORY_CSV_PATH, FILE_READ);
   if (!file) {
     Serial.println("No history file found on microSD, keeping placeholders.");
     return;
@@ -225,14 +277,15 @@ void loadTrendDataFromSD() {
   for (int i = 0; i < 7; i++) {
     if (dayHasData[i]) {
       currentState.trend[i] = latestPercent[i];
-      // Store rainfall in mm * 10 (e.g. 0.2794mm per tip)
-      currentState.rain[i] = (int)(dailyRainTips[i] * 0.2794f * 10.0f);
-      
-      // Basic weather rule: if it rained > 1mm, show a rain cloud, otherwise sun/clouds
-      float rainMm = dailyRainTips[i] * 0.2794f;
-      if (rainMm > 2.0f) {
+      // Store rainfall in hundredths of an inch (mm per tip is set on the admin page)
+      const float INCHES_PER_TIP = settings.mmPerTip / 25.4f;
+      float rainIn = dailyRainTips[i] * INCHES_PER_TIP;
+      currentState.rain[i] = (int)lroundf(rainIn * 100.0f);
+
+      // Basic weather rule based on daily rainfall in inches
+      if (rainIn > 0.08f) {
         currentState.weather[i] = 2; // Rain cloud
-      } else if (rainMm > 0.1f) {
+      } else if (rainIn > 0.005f) {
         currentState.weather[i] = 3; // Partly cloudy
       } else {
         currentState.weather[i] = 0; // Sun
@@ -533,15 +586,21 @@ void drawDashboard(const DashboardState &s)
     }
 
     display.setFont(&FreeSans9pt7b);
-    drawCenteredText("Level Trend & Rain mm", rX0, rX1, gY1 + 19);
+    drawCenteredText("Level Trend & Rain (in)", rX0, rX1, gY1 + 19);
 
     // ---------- FOOTER DATA ----------
     // Center Column Footer
     display.setFont(&FreeSans9pt7b);
     display.setCursor(cX, 249);
     display.print("SENSOR: ");
-    display.print(s.sensorDistanceCm, 1);
-    display.print("cm");
+    if (s.levelState == 1) {
+      display.print("full");
+    } else if (s.levelState == 2) {
+      display.print("no echo");
+    } else {
+      display.print(s.sensorDistanceCm, 1);
+      display.print("cm");
+    }
 
     display.setCursor(cX, 266);
     display.print("UPDATED: ");
@@ -568,62 +627,183 @@ void drawDashboard(const DashboardState &s)
 // ============================================================================
 // ESP-NOW Receive Callback
 // ============================================================================
+// The Wi-Fi task runs this callback, so it only does quick work: reply to the
+// node right away (it listens for ~300 ms after its ACK), then hand the packet
+// to loop(), which does the slow SD, e-paper and HomeKit work.
+struct IncomingPacket {
+  uint8_t mac[6];
+  char json[251];
+};
+static QueueHandle_t packetQueue = nullptr;
+
+// Node firmware chunks: the node sends 'R' + uint32 offset, loop() answers
+// 'C' + offset + up to 240 bytes read from /node.bin on the microSD.
+struct ChunkRequest {
+  uint8_t mac[6];
+  uint32_t offset;
+};
+static QueueHandle_t chunkQueue = nullptr;
+static File otaFile;
+static unsigned long otaLastRequest = 0;
+
+static void addPeerIfNeeded(const uint8_t *mac) {
+  if (esp_now_is_peer_exist(mac)) return;
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, mac, 6);
+  peer.channel = 0;  // current channel
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+}
+
+void serveChunk(const ChunkRequest &req) {
+  otaLastRequest = millis();
+  if (!settings.pendingMd5[0]) {
+    uint8_t e = 'E';
+    esp_now_send(req.mac, &e, 1);
+    return;
+  }
+  if (!otaFile) {
+    otaFile = SD.open(NODE_BIN_PATH, FILE_READ);
+    if (!otaFile) return;  // the node times out and reports the failure
+    Serial.println("Node update: transfer started");
+  }
+  uint8_t pkt[5 + 240];
+  pkt[0] = 'C';
+  memcpy(pkt + 1, &req.offset, 4);
+  if (!otaFile.seek(req.offset)) return;
+  int n = otaFile.read(pkt + 5, 240);
+  if (n <= 0) return;
+  esp_now_send(req.mac, pkt, 5 + n);
+  if (req.offset + n >= otaFile.size()) Serial.println("Node update: last chunk sent");
+}
+
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
 void onDataRecv(const esp_now_recv_info_t *recv_info, const uint8_t *data, int len) {
   const uint8_t *mac_addr = recv_info->src_addr;
 #else
 void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
 #endif
-  char incomingMsg[len + 1];
-  memcpy(incomingMsg, data, len);
-  incomingMsg[len] = '\0';
-  
+  if (len <= 0 || len > 250) return;
+  if (data[0] == 'R' && len == 5) {  // firmware chunk request
+    ChunkRequest req;
+    memcpy(req.mac, mac_addr, 6);
+    memcpy(&req.offset, data + 1, 4);
+    if (chunkQueue) xQueueSend(chunkQueue, &req, 0);
+    return;
+  }
+  if (data[0] != '{') return;
+  IncomingPacket pkt;
+  memcpy(pkt.mac, mac_addr, 6);
+  memcpy(pkt.json, data, len);
+  pkt.json[len] = '\0';
+
+  // Leave out the update command if this report shows the update already
+  // landed, or if it's the last allowed failure.
+  bool withUpdate = settings.pendingMd5[0] != '\0';
+  if (withUpdate) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, pkt.json)) {
+      const char *fw = doc["fw"] | "";
+      const char *ota = doc["ota"] | "";
+      if (strlen(fw) == 8 && strncmp(fw, settings.pendingMd5, 8) == 0) withUpdate = false;
+      if (strncmp(ota, "fail", 4) == 0 && settings.pendingAttempts + 1 >= 3) withUpdate = false;
+    }
+  }
+
+  addPeerIfNeeded(mac_addr);
+  char reply[250];
+  size_t rlen = copyReply(reply, sizeof(reply), withUpdate);
+  if (rlen) esp_now_send(mac_addr, (const uint8_t *)reply, rlen);
+
+  if (packetQueue) xQueueSend(packetQueue, &pkt, 0);
+}
+
+void processPacket(const IncomingPacket &pkt) {
   Serial.print("ESP-NOW Packet Received: ");
-  Serial.println(incomingMsg);
-  
+  Serial.println(pkt.json);
+
   JsonDocument doc;
-  DeserializationError error = deserializeJson(doc, incomingMsg);
+  DeserializationError error = deserializeJson(doc, pkt.json);
   if (error) {
     Serial.print("JSON Parse Error: ");
     Serial.println(error.c_str());
     return;
   }
-  
-  // Extract parsed JSON payload attributes
+
+  // Extract parsed JSON payload attributes. The outdoor node does the tank
+  // math (it knows the sensor geometry) and sends level_pct directly.
   float distance = doc["distance"] | -1.0f;
-  float batteryVal = doc["battery"] | -1.0f;
+  int levelPct = doc["level_pct"] | -1;
+  const char *level = doc["level"] | "error";
+  int batteryPct = doc["battery"] | -1;
+  bool charging = doc["charging"] | false;
+  float battV = doc["batt_v"] | 0.0f;
+  float solarV = doc["solar_v"] | 0.0f;
   float temp = doc["temp"] | -127.0f;
-  int rainTips = doc["rain"] | 0;
-  
-  if (distance < 0.0f) {
-    Serial.println("Skipping invalid/empty distance reading.");
-    return;
-  }
-  
-  // 1. Calculate percentage based on 153cm (empty) and 25cm (full) depth boundaries
-  float waterDepth = 153.0f - distance;
-  int percent = (int)((waterDepth / 128.0f) * 100.0f);
-  if (percent > 100) percent = 100;
-  if (percent < 0) percent = 0;
-  
-  // 2. Set Status (Compare with last logged reading)
-  if (percent > currentState.percentage) {
-    currentState.status = "RISING";
-  } else if (percent < currentState.percentage) {
-    currentState.status = "FALLING";
-  } else {
-    currentState.status = "STABLE";
-  }
-  
-  // 3. Compute running aggregates
-  currentState.percentage = percent;
-  currentState.sensorDistanceCm = distance;
-  currentState.batteryLevel = (int)batteryVal;
-  currentState.currentGallons = (int)((percent / 100.0f) * 1600.0f);
-  currentState.daysRemaining = currentState.currentGallons / currentState.dailyUse;
-  
-  // 4. Update timezone clock stamp
+  int rainTips = doc["rain"] | 0;  // tips since the node's last acknowledged report
+  int32_t seq = doc["seq"] | -1;
+  const char *fw = doc["fw"] | "";
+  uint32_t cv = doc["cv"] | 0;
+  const char *ota = doc["ota"] | "";
+
+  // Node status for the admin page
   time_t nowTime = time(nullptr);
+  if (nodeStatus.seen && seq >= 0 && nodeStatus.lastSeq >= 0 && seq > nodeStatus.lastSeq + 1)
+    nodeStatus.missed += seq - nodeStatus.lastSeq - 1;
+  nodeStatus.seen = true;
+  memcpy(nodeStatus.mac, pkt.mac, 6);
+  nodeStatus.lastSeenEpoch = (uint32_t)nowTime;
+  nodeStatus.packets++;
+  nodeStatus.lastSeq = seq;
+  strlcpy(nodeStatus.fw, fw, sizeof(nodeStatus.fw));
+  nodeStatus.cv = cv;
+  strlcpy(nodeStatus.lastJson, pkt.json, sizeof(nodeStatus.lastJson));
+
+  // Pending node firmware: done when the node reports the new md5, given up after 3 failures
+  if (settings.pendingMd5[0]) {
+    if (strlen(fw) == 8 && strncmp(fw, settings.pendingMd5, 8) == 0) {
+      snprintf(settings.lastOtaResult, sizeof(settings.lastOtaResult), "updated to %s", fw);
+      settings.pendingMd5[0] = '\0';
+      settings.pendingAttempts = 0;
+      settingsSave();
+    } else if (strncmp(ota, "fail", 4) == 0) {
+      settings.pendingAttempts++;
+      snprintf(settings.lastOtaResult, sizeof(settings.lastOtaResult), "%s (try %u)", ota, settings.pendingAttempts);
+      if (settings.pendingAttempts >= 3) {
+        strlcat(settings.lastOtaResult, ", gave up", sizeof(settings.lastOtaResult));
+        settings.pendingMd5[0] = '\0';
+      }
+      settingsSave();
+    }
+  }
+
+  bool levelValid = levelPct >= 0 && strcmp(level, "error") != 0;
+  currentState.levelState = !levelValid ? 2 : (strcmp(level, "full") == 0 ? 1 : 0);
+
+  if (levelValid) {
+    int percent = constrain(levelPct, 0, 100);
+
+    // Status (compare with the last reading)
+    if (percent > currentState.percentage) {
+      currentState.status = "RISING";
+    } else if (percent < currentState.percentage) {
+      currentState.status = "FALLING";
+    } else {
+      currentState.status = "STABLE";
+    }
+
+    currentState.percentage = percent;
+    currentState.sensorDistanceCm = distance;
+  } else {
+    // Sensor fault: keep the last known level, but still take battery and rain.
+    Serial.println("Node reports no echo; keeping the last level.");
+  }
+  currentState.capacityGallons = settings.capacityGal;
+  currentState.currentGallons = (int)((currentState.percentage / 100.0f) * currentState.capacityGallons);
+  currentState.daysRemaining = currentState.currentGallons / currentState.dailyUse;
+  if (batteryPct >= 0) currentState.batteryLevel = batteryPct;
+
+  // Update timezone clock stamp
   struct tm timeInfo;
   char timeBuf[16];
   if (getLocalTime(&timeInfo)) {
@@ -632,32 +812,41 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
   } else {
     currentState.updatedAt = "NTP Error";
   }
-  
-  // 5. Append telemetry to the microSD CSV
+
+  // Append telemetry to the microSD CSV
   DataRecord rec;
   rec.measured_on = (uint32_t)nowTime;
-  rec.water_surface_dist_cm = distance;
+  rec.water_surface_dist_cm = levelValid ? distance : -1.0f;
   rec.estimated_gallons = currentState.currentGallons;
   rec.cistern_percentage = currentState.percentage;
   rec.battery_percentage = currentState.batteryLevel;
   rec.temp_c = temp;
   rec.rain_tips = (uint16_t)rainTips;
+  rec.level_state = currentState.levelState;
+  rec.batt_v = battV;
+  rec.solar_v = solarV;
+  rec.charging = charging;
+  rec.seq = seq;
+  strlcpy(rec.node_fw, fw, sizeof(rec.node_fw));
   logDataToSD(rec);
-  
-  // 6. Reload trend matrices from microSD
+
+  // Reload trend matrices from microSD
   loadTrendDataFromSD();
-  
-  // 7. Update display with active changes
+
+  // Update display with active changes
   Serial.println("Pushed new frame to e-paper display.");
   drawDashboard(currentState);
   display.hibernate();
-  
-  // 8. Update HomeSpan HomeKit Characteristics
+
+  // Update HomeSpan HomeKit Characteristics
   if (hkPercentageSensor) {
     hkPercentageSensor->setVal(currentState.percentage);
   }
   if (hkTempSensor && temp > -100.0f) {
     hkTempSensor->setVal(temp);
+  }
+  if (hkChargingState) {
+    hkChargingState->setVal(charging ? 1 : 0);
   }
   if (hkBatteryLevel) {
     hkBatteryLevel->setVal(currentState.batteryLevel);
@@ -677,6 +866,11 @@ void setup()
   Serial.begin(115200);
   delay(500);
   Serial.println("\nCistern Display Node Booting...");
+  settingsLoad();
+  nodeStatus.lastSeq = -1;
+  currentState.capacityGallons = settings.capacityGal;
+  packetQueue = xQueueCreate(4, sizeof(IncomingPacket));
+  chunkQueue = xQueueCreate(8, sizeof(ChunkRequest));
 
   // Power on display panel
   pinMode(EPD_PWR, OUTPUT);
@@ -692,11 +886,15 @@ void setup()
 
   // Initialize microSD Card on independent HSPI SPI lines
   Serial.println("Mounting microSD card...");
+  pinMode(SD_PWR, OUTPUT);
+  digitalWrite(SD_PWR, HIGH);
+  delay(50);
   sdSPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
   if (!SD.begin(SD_CS, sdSPI)) {
     Serial.println("microSD initialization failed! Running in offline mode.");
   } else {
     Serial.println("microSD mounted successfully.");
+    ensureCsvHeader();
     // Load historical trend points on boot
     loadTrendDataFromSD();
   }
@@ -741,6 +939,10 @@ void setup()
     Serial.println("\nWi-Fi timeout. Standard offline mode active.");
   }
 
+  // Admin page (port 8080) and the node's reply, which carries this board's IP
+  if (WiFi.status() == WL_CONNECTED) adminWebBegin();
+  rebuildReply();
+
   // Set up ESP-NOW Receiver
   if (esp_now_init() == ESP_OK) {
     Serial.println("ESP-NOW initialized successfully.");
@@ -750,13 +952,29 @@ void setup()
   }
 
   // Initialize HomeSpan Access Server
-  homeSpan.begin(Category::Sensors, "Cistern Gateway");
+  // HomeSpan needs the credentials to start HomeKit, mDNS and OTA. The sketch is
+  // already connected, so it skips straight to starting those.
+  homeSpan.setWifiCredentials(WIFI_SSID, WIFI_PASSWORD);
+  homeSpan.setHostNameSuffix("");       // mDNS name: cistern.local
+  homeSpan.enableOTA(ADMIN_PASS);       // pio run -e ota -t upload
+  homeSpan.begin(Category::Sensors, "Cistern Gateway", "cistern");
   new CisternHomeKitDevice();
 }
 
 void loop()
 {
+  // Firmware chunks first: the node is awake and waiting on each one.
+  ChunkRequest creq;
+  while (chunkQueue && xQueueReceive(chunkQueue, &creq, 0) == pdTRUE) serveChunk(creq);
+  bool transferring = otaFile && millis() - otaLastRequest < 3000;
+  if (otaFile && !transferring) otaFile.close();  // idle: transfer over or abandoned
+
+  IncomingPacket pkt;
+  if (packetQueue && xQueueReceive(packetQueue, &pkt, 0) == pdTRUE) processPacket(pkt);
+
+  adminWebLoop();
+
   // Continuously poll HomeSpan to respond to Apple HomeKit client requests
   homeSpan.poll();
-  delay(10);
+  delay(transferring ? 1 : 10);  // answer chunk requests quickly during a node update
 }

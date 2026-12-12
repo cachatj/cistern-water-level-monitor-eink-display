@@ -47,10 +47,10 @@ lib_deps =
 
     | Macro | GPIO | Function |
     | --- | --- | --- |
-    | `SD_CS` | 39 | microSD chip select |
-    | `SD_SCK` | 40 | HSPI clock |
-    | `SD_MOSI` | 41 | HSPI MOSI |
-    | `SD_MISO` | 38 | HSPI MISO |
+    | `SD_CS` | 10 | microSD chip select |
+    | `SD_SCK` | 39 | HSPI clock |
+    | `SD_MOSI` | 40 | HSPI MOSI |
+    | `SD_MISO` | 13 | HSPI MISO |
   </Tab>
 </Tabs>
 
@@ -62,36 +62,61 @@ Before building and flashing `src/main.cpp`, review these three configuration ar
   Create `include/secrets.h` before you build. `src/main.cpp` includes it, so the build fails without it. `.gitignore` already excludes it, so your credentials stay out of Git.
 </Warning>
 
-1. **Wi-Fi credentials and `WIFI_AP_STA` mode:** `setup()` puts the ESP32-S3 into `WIFI_AP_STA` mode so Wi-Fi and ESP-NOW can coexist, then calls `WiFi.begin(WIFI_SSID, WIFI_PASSWORD)`. The firmware reads both values from `include/secrets.h`. Copy `include/secrets.example.h` to `include/secrets.h` and fill in your 2.4 GHz network name and password:
+1. **Wi-Fi credentials and `WIFI_AP_STA` mode:** `setup()` puts the ESP32-S3 into `WIFI_AP_STA` mode so Wi-Fi and ESP-NOW can coexist, then calls `WiFi.begin(WIFI_SSID, WIFI_PASSWORD)`. The firmware reads these values from `include/secrets.h`. Copy `include/secrets.example.h` to `include/secrets.h` and fill in your own values:
 
 ```cpp include/secrets.example.h
 #pragma once
-#define WIFI_SSID     "your-network-name"   // exactly as the router shows it
-#define WIFI_PASSWORD "your-password"
+
+#define WIFI_SSID     "YOUR_24GHZ_IOT_SSID"
+#define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+#define ADMIN_USER    "admin"
+#define ADMIN_PASS    "change-me"   // admin page (port 8080) and CrowPanel OTA
 ```
+
+`ADMIN_PASS` protects the admin page and the CrowPanel's OTA server. The build fails if it's missing.
 
 2. **Disable Wi-Fi power saving:** Call `WiFi.setSleep(false);` on the CrowPanel so the radio does not miss incoming ESP-NOW packets while joined to Wi-Fi. Because the CrowPanel runs continuously on USB-C power, the extra radio draw has no battery impact.
 3. **NTP timezone rule:** After Wi-Fi connects, `setup()` synchronizes the system clock against `pool.ntp.org` and `time.nist.gov` using the POSIX timezone string `"EST5EDT,M3.2.0,M11.1.0"` (Eastern Standard / Daylight Time). Adjust that string in `src/main.cpp` if your cistern is in a different timezone.
 
-## Tank calibration constants
+## Tank calibration settings
 
-The indoor firmware currently uses three compile-time calibration constants in `src/main.cpp`. Update them to match your physical tank geometry and household consumption:
+Calibration is no longer compiled in. Set it on the admin page (`http://cistern.local:8080/`, under **Settings**). The values are stored in NVS and survive reboots and OTA updates.
 
-| Constant / field | Default in `src/main.cpp` | Purpose |
-| --- | --- | --- |
-| `capacityGallons` | `1600` | Full tank volume in gallons |
-| `dailyUse` | `45` | Estimated average daily consumption in gallons/day |
-| Empty distance | `153.0f` cm | Sensor-to-bottom distance when empty (`0%`) |
-| Full distance | `25.0f` cm | Sensor-to-overflow distance (`100%`, above blind zone) |
-| Active depth span | `128.0f` cm | Difference between empty (`153 cm`) and full (`25 cm`) |
+| Setting | Default | Used by | Purpose |
+| --- | --- | --- | --- |
+| Sensor gap | `27.5` cm | Outdoor node | Sensor face to the full-water line. Full water is 134 cm deep. |
+| Report interval | `15` min | Outdoor node | How often the node wakes and reports |
+| Tank capacity | `1600` gal | CrowPanel | Turns % into gallons |
+| Rain gauge | `0.3` mm per tip | CrowPanel | Turns tips into rainfall |
+
+The node picks up gap and interval changes with its next report. `dailyUse` (45 gal/day, used for "days remaining") is still a constant in `src/main.cpp`.
 
 ## Build, flash, and monitor
 
 Connect the CrowPanel over USB-C and run PlatformIO from the repository root:
 
 ```bash Build, upload, and open serial monitor
-pio run --target upload
+pio run -e esp32-s3-devkitc-1 -t upload
 pio device monitor --baud 115200
 ```
 
-On boot, the serial monitor prints the microSD mount status, the CrowPanel IP address, NTP clock synchronization status, ESP-NOW initialization, and HomeSpan startup logs. Record the CrowPanel's Wi-Fi MAC address and router channel to pair the outdoor node.
+On boot, the serial monitor prints:
+
+- the microSD mount status
+- the CrowPanel IP address and the admin page URL
+- NTP clock synchronization
+- ESP-NOW initialization
+- the HomeSpan startup logs: `HostName: cistern.local:80`, the OTA server, and the HAP server on port 80
+
+Record the CrowPanel's Wi-Fi MAC address and router channel to pair the outdoor node.
+
+## Updating over the air
+
+Once flashed by USB, the CrowPanel can be updated without a cable:
+
+```bash Over-the-air upload
+export CISTERN_ADMIN_PASS='<ADMIN_PASS>'
+pio run -e ota -t upload
+```
+
+You can also upload `firmware.bin` from the admin page. For both boards, including the outdoor node, see `how_to_update_OTA.md` in the repo root, and [Admin page](/indoor-display/admin-page).

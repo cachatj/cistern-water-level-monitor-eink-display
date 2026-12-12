@@ -71,7 +71,7 @@ The solar-sense input `D35` stays unconnected on the USB bench. Set `SOLAR_SENSE
 
 ## Interactive divider and ultrasonic depth calculator
 
-Test both key bench calculations below using the exact formulas from the hardware design and indoor CrowPanel firmware (`153 cm` empty, `25 cm` full, `1600 gal` capacity, `45 gal/day` assumed usage).
+Test both key bench calculations below using the exact formulas from the hardware design and indoor CrowPanel firmware (134 cm full depth, 27.5 cm sensor gap, so 161.5 cm from the sensor to the empty bottom; `1600 gal` capacity; `45 gal/day` assumed usage).
 
 <SensorMathCalculator />
 
@@ -79,7 +79,7 @@ Test both key bench calculations below using the exact formulas from the hardwar
 Key bench and calibration formulas:
 - Echo divider: V_pin = V_echo * (R_bottom / (1000 + R_bottom)). With 2.2 kOhm || 22 kOhm = 2000 Ohm and V_echo = 5.0 V, V_pin = 3.33 V. With 2.2 kOhm alone at 5.2 V, V_pin = 3.57 V (unsafe near 3.6 V max).
 - Battery divider: V_pin = V_source * (100000 / 200000) = V_source / 2. Firmware reconstructs battery voltage via `analogReadMilliVolts(34) * 2`. At 4.2 V full Li-ion, V_pin = 2.10 V.
-- Water level math in `src/main.cpp`: `waterDepth = 153.0 - distance`, `percent = clamp((waterDepth / 128.0) * 100, 0, 100)`, `gallons = (percent / 100) * 1600`, `daysRemaining = floor(gallons / 45)`. Readings under 25 cm are inside the JSN-SR04T blind zone and must be discarded.
+- Water level math in the outdoor node's `src/main.cpp`: `waterDepth = (134 + gap) - distance` with gap = 27.5 cm, `percent = clamp(round(waterDepth / 134 * 100), 0, 100)`. The CrowPanel computes `gallons = (percent / 100) * capacity` and `daysRemaining = floor(gallons / 45)`. Readings under 20 cm are inside the JSN-SR04T blind zone and count as full.
 </Visibility>
 
 ## Bench verification checklist
@@ -88,7 +88,7 @@ Key bench and calibration formulas:
 2. Measure the battery-divider midpoint before plugging into `D34` (`< 3.3 V`).
 3. Measure distances to flat targets at least 25 cm away with a tape measure and compare against the JSN-SR04T output.
 4. Tip the rain gauge bucket manually and verify every tip increments the firmware counter once.
-5. Check that the OLED shows **Dist**, **Batt**, and **WiFi**.
+5. Check that the OLED shows **Tank**, **Batt**, and **WiFi**.
 
 export const SensorMathCalculator = () => {
   const [tab, setTab] = useState("depth");
@@ -98,9 +98,9 @@ export const SensorMathCalculator = () => {
   const [useParallel, setUseParallel] = useState(true);
   const [battV, setBattV] = useState(4.1);
 
-  const inBlindZone = distance < 25;
-  const waterDepth = 153 - distance;
-  const rawPct = Math.floor((waterDepth / 128) * 100);
+  const inBlindZone = distance < 20;
+  const waterDepth = 161.5 - distance;  // 134 cm full depth + 27.5 cm sensor gap
+  const rawPct = inBlindZone ? 100 : Math.round((waterDepth / 134) * 100);
   const pct = Math.max(0, Math.min(100, rawPct));
   const gallons = Math.floor((pct / 100) * 1600);
   const daysRem = dailyUse > 0 ? Math.floor(gallons / dailyUse) : 0;
@@ -155,7 +155,7 @@ export const SensorMathCalculator = () => {
           <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
             <span>
               JSN-SR04T measured distance: <strong>{distance} cm</strong>{" "}
-              {inBlindZone ? "(inside < 25 cm blind zone)" : ""}
+              {inBlindZone ? "(inside < 20 cm blind zone: counts as full)" : ""}
             </span>
             <input
               type="range"
@@ -190,7 +190,7 @@ export const SensorMathCalculator = () => {
                 background: "rgba(217,119,6,.12)",
               }}
             >
-              Readings under 25 cm fall inside the JSN-SR04T blind zone and should be discarded by outdoor firmware.
+              Readings under 20 cm fall inside the JSN-SR04T blind zone, and the outdoor firmware counts them as full.
             </div>
           )}
 
@@ -224,7 +224,7 @@ export const SensorMathCalculator = () => {
             ))}
           </div>
           <div style={{ fontSize: 12, opacity: 0.7 }}>
-            Formula from src/main.cpp: percent = ((153 - distance) / 128) * 100, capacity = 1600 gal.
+            Formula from the outdoor node: percent = ((134 + 27.5 - distance) / 134) * 100, capacity = 1600 gal.
           </div>
         </div>
       ) : (

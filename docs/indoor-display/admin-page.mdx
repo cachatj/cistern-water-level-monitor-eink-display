@@ -1,0 +1,66 @@
+---
+title: "Use the CrowPanel admin page"
+sidebarTitle: "Admin page"
+description: "Check node and CrowPanel status, chart tank level, water in and out, rain and battery, download the microSD history as CSV, change calibration settings, and update firmware from a browser."
+keywords: ["admin page", "web server", "CSV download", "charts", "OTA", "settings", "calibration"]
+---
+
+The CrowPanel serves a small admin page on your local network. The HTML, CSS and JavaScript are built into the firmware (`src/admin_page.h`) and load no external libraries, so the page works without internet access.
+
+## Opening it
+
+- **Address:** `http://cistern.local:8080/`. If `.local` names don't resolve, use the CrowPanel's IP on port 8080; the serial log prints it at boot.
+- **Login:** user `admin`, password `ADMIN_PASS` from `include/secrets.h`.
+- **Port:** 8080, because HomeSpan uses port 80 for HomeKit.
+
+## What it shows
+
+| Section | Contents |
+| --- | --- |
+| **Tank** | Level %, gallons of capacity, distance, and sensor state (measuring, full, or no echo) |
+| **Battery** | %, voltage, solar input voltage, and whether the panel is charging |
+| **Outdoor node** | Last report, reports and missed reports, firmware id, whether the latest settings are applied, update status, MAC address |
+| **CrowPanel** | IP, Wi-Fi signal and channel, uptime, free memory, microSD space, firmware id |
+| **Charts** | Tank level %, water in and out per day (gallons), rain per day (inches), battery voltage. Ranges: 24 h, 7, 30 or 90 days, or all. Hover for exact values. |
+| **Recent readings** | The last 50 rows of the history |
+| **Download CSV** | The whole `/cistern_history.csv` from the microSD |
+
+### How water in and out are worked out
+
+The page takes the logged levels and smooths them with a rolling median of 5. It then books a change only once the level has moved at least 1% from the last booked point. A rise counts as water in and a drop as water out, converted to gallons with the capacity setting and summed per day.
+
+The 1% threshold ignores sensor noise but still catches slow daily use, which builds up to 1% over a few hours. Gallons assume the tank has vertical walls.
+
+## Settings
+
+| Setting | Goes to | Takes effect |
+| --- | --- | --- |
+| Sensor face to full-water line (cm) | Outdoor node | With the node's next report |
+| Report interval (min) | Outdoor node | With the node's next report |
+| Tank capacity when full (gal) | CrowPanel | On the next report |
+| Rain gauge (mm per tip) | CrowPanel | On the next report and chart refresh |
+
+Saving node settings bumps a config version (`cv`). The **Outdoor node** card shows "sent on next report" until the node echoes the new version back, then "applied".
+
+## Firmware
+
+There are two upload boxes:
+
+- **Outdoor node firmware:** stores the image on the microSD, and the node pulls it over ESP-NOW on its next report.
+- **CrowPanel firmware:** flashes the CrowPanel directly, then restarts it.
+
+Each box checks that the file is the right chip's image, so the node's firmware can't be flashed onto the CrowPanel or the reverse. The full procedure is in `how_to_update_OTA.md` in the repo root.
+
+## API
+
+The page uses these endpoints, which also work with `curl -u admin:<ADMIN_PASS>`:
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/status` | Node, settings, update and CrowPanel status (JSON) |
+| `GET /data.csv` | The history file |
+| `POST /api/settings` | JSON with any of `gap_cm`, `interval_min`, `capacity_gal`, `mm_per_tip` |
+| `POST /api/node/firmware` | Multipart upload (`firmware` field) of the node image, queued for the next report |
+| `POST /api/node/cancel` | Cancel a queued node update |
+| `GET /node.bin` | Download the queued node image |
+| `POST /api/update` | Multipart upload of a CrowPanel image, flashed, then the CrowPanel restarts |
