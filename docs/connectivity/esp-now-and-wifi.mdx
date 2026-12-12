@@ -23,43 +23,59 @@ Store your Wi-Fi SSID, Wi-Fi password, fixed 2.4 GHz channel, and CrowPanel MAC 
 
 ## ESP-NOW JSON payload contract
 
-The indoor CrowPanel's `onDataRecv()` callback in `src/main.cpp` deserializes incoming ESP-NOW messages with `ArduinoJson` (`JsonDocument`). The payload must be a flat UTF-8 JSON object containing these fields:
+The outdoor node sends one JSON report per wake, at most 250 bytes. The node does the tank math itself, because the full and no-echo rules depend on its own history. It sends the result as `level_pct`.
 
-```json Example ESP-NOW telemetry payload
-{
-  "level_pct": 100,
-  "level": "full",
-  "distance": 22.0,
-  "battery": 88,
-  "charging": true,
-  "temp": 14.2,
-  "rain": 3
-}
+```json Example ESP-NOW report (node to CrowPanel)
+{"seq":12,"distance":42.8,"level_pct":89,"level":"ok","battery":64,"batt_v":3.88,
+ "charging":false,"solar_v":0.28,"rain":0,"fw":"b4728b85","cv":3}
 ```
 
-### Field definitions
+### Report fields
 
-| Key | Type | Default if omitted | How the indoor CrowPanel processes it |
-| --- | --- | --- | --- |
-| `level_pct` | int | `-1` | Water level percentage computed by the outdoor node from its own sensor geometry. The CrowPanel clamps it to `0` to `100` and derives gallons from `capacityGallons` (`1600`) and days remaining from `dailyUse`. A payload without `level_pct` counts as a sensor error. |
-| `level` | string | `"error"` | Level state from the outdoor node. `"error"` means the sensor got no echo, and `"full"` means the water is in the sensor's blind zone. Any other value counts as a measured reading. |
-| `distance` | float | `-1.0` | Water surface distance in centimeters from the JSN-SR04T, shown in the e-ink `SENSOR` footer and logged to microSD. |
-| `battery` | int | `-1` | Outdoor battery percentage, displayed in the e-ink footer and published to Apple Home `BatteryService` (triggers low-battery alert below `20%`). Values below `0` leave the last battery level unchanged. |
-| `charging` | bool | `false` | Whether the solar panel is charging the cells. Published to Apple Home `BatteryService` as `ChargingState`. |
-| `temp` | float | `-127.0` | Optional cistern temperature in Celsius (for DS18B20 telemetry). Published to Apple Home `TemperatureSensor` only when `temp > -100.0`. |
-| `rain` | int | `0` | Tipping-bucket rain tips since the node's last acknowledged report. Stored in `/cistern_history.csv` and summed per day for the 7-day chart and weather icons. |
+| Key | Type | How the CrowPanel uses it |
+| --- | --- | --- |
+| `seq` | int | Report counter since the node's last power-up. Gaps are counted as missed reports on the admin page. |
+| `distance` | float | Sensor-to-water distance in cm, or `-1` when there is no reading. Shown in the e-paper SENSOR footer. |
+| `level_pct` | int | Tank level 0–100, or `-1` on a sensor error. Drives the tank graphic, gallons, HomeKit and the CSV. |
+| `level` | string | `ok` (measured), `full` (water in the 20 cm blind zone) or `error` (no echo while not near full). On `error`, the CrowPanel keeps the last known level. |
+| `battery` | int | Battery %. Footer, HomeKit `BatteryLevel`, and a low-battery alert below 20%. |
+| `batt_v`, `solar_v` | float | Battery and panel voltage. Admin page and CSV. |
+| `charging` | bool | Panel producing and cells not full. HomeKit `ChargingState`. |
+| `rain` | int | Rain-gauge tips since the last report the CrowPanel acknowledged. Summed per day for the rain chart. |
+| `fw` | string | The first 8 characters of the node firmware's md5. Confirms an OTA update landed. |
+| `cv` | int | The settings version the node has applied. |
+| `ota` | string | Sent once after a failed update, for example `fail:md5` or `fail:timeout@123360`. |
 
-<Note>
-  The outdoor ESP32 firmware is maintained in a separate repository from this indoor CrowPanel project. Any outdoor firmware that publishes the JSON schema above on the CrowPanel's Wi-Fi channel and MAC address works with `src/main.cpp`.
-</Note>
+## The CrowPanel's reply
 
-A reading is valid when `level_pct` is `0` or higher and `level` isn't `"error"`. When a reading is invalid, the CrowPanel keeps the last known level, status and distance, and prints `Node reports no echo; keeping the last level.` on the serial monitor. It still updates battery, rain, temperature and charging state, logs the packet to microSD, and updates Apple Home.
+The receive callback answers each report straight away, while the node listens for about 300 ms after its ACK. The reply carries the settings from the admin page:
+
+```json Reply (CrowPanel to node)
+{"cv":3,"gap":27.5,"int":15}
+```
+
+When the `cv` differs from its own, the node saves `gap` (sensor face to full-water line, cm) and `int` (report interval, min) to NVS.
+
+When a node firmware update is queued, the reply adds `"cmd":"update","size":812672,"md5":"<32 hex>"`.
+
+## Firmware transfer over ESP-NOW
+
+The router places the CrowPanel and the outdoor node on different subnets and blocks traffic between them. Node updates therefore stay on ESP-NOW, using three binary packet types:
+
+| Packet | Direction | Meaning |
+| --- | --- | --- |
+| `'R'` + uint32 offset | node → CrowPanel | Request the chunk at this offset |
+| `'C'` + uint32 offset + up to 240 bytes | CrowPanel → node | Chunk data, read from `/node.bin` on the microSD |
+| `'E'` | CrowPanel → node | No update queued; abort |
+
+The node writes each chunk into its spare OTA slot, checks the md5 and restarts. About 800 KB takes 35–40 seconds. For the step-by-step procedure, see `how_to_update_OTA.md` in the repo root.
 
 ## Outdoor node firmware requirements
 
-When building or updating the outdoor ESP32 publisher firmware (`esp_now.h`, `esp_wifi.h`, `ArduinoJson`, and bench-only `Adafruit_SSD1306` + `Adafruit_GFX`), follow these hardware-specific rules:
+The outdoor firmware lives in the separate `cistern-water-level-monitor` repository. Its key rules:
 
-- **JSN-SR04T ultrasonic timing:** Hold `Trig` (GPIO 5) `HIGH` for **20 us** (longer than the standard HC-SR04's 10 us pulse) and discard readings under **~25 cm** (sensor blind zone).
-- **Rain gauge deep-sleep wake (`GPIO 27`):** Configure `ext0` wake on GPIO 27 going `LOW` and increment a counter stored in `RTC_DATA_ATTR` memory. Before re-entering deep sleep, wait until GPIO 27 returns `HIGH`, because each reed-switch closure lasts hundreds of milliseconds and would immediately re-trigger wake.
-- **Battery ADC reading (`GPIO 34`):** Compute battery millivolts using `analogReadMilliVolts(34) * 2` to account for the 100 kOhm / 100 kOhm divider on TP4056 `B+`.
-- **Rainfall calibration:** `loadTrendDataFromSD()` in `src/main.cpp` uses the MISOL vendor specification of **0.3 mm per tip** (about 0.0118 inches). Pour a measured volume of water through your gauge to calibrate the exact factor and keep both nodes consistent.
+- **JSN-SR04T ultrasonic timing:** Hold `Trig` (GPIO 5) `HIGH` for **20 µs**. Take the median of 5 pings. Readings under **20 cm** (the blind zone) count as full.
+- **Tank math:** Full water is 134 cm deep, and the sensor face sits `gap` cm above it (about 27.5 cm). Depth = (134 + gap) − distance, and % = depth ÷ 134.
+- **Rain gauge deep-sleep wake (`GPIO 27`):** `ext0` wake on `LOW`, with the count kept in `RTC_DATA_ATTR` memory. Wait for the pin to return `HIGH` before sleeping again.
+- **Battery ADC (`GPIO 34`):** 32 readings of `analogReadMilliVolts(34)`, a trimmed mean, × 2 for the 100 kΩ / 100 kΩ divider, then smoothed across wakes.
+- **Rainfall calibration:** 0.3 mm per tip (MISOL spec) by default. The CrowPanel applies the factor, and you can change it on the admin page after a measured test pour.

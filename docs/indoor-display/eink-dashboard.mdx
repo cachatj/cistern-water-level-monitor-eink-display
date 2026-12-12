@@ -15,7 +15,7 @@ Adjust the ultrasonic distance, status trend, daily use, outdoor battery level, 
 <EinkDashboardSimulator />
 
 <Note>
-  The simulator uses the exact pixel coordinates, tick scale, capacity (`1600 gal`), and drawing rules from `drawDashboard()` in `src/main.cpp`, with sample 7-day trend and rain data that you can adjust interactively. The outdoor node computes the level percentage from its own sensor geometry. The simulator converts distance to a percentage with example boundaries of `25 cm` full and `153 cm` empty.
+  The simulator uses the exact pixel coordinates, tick scale, capacity (`1600 gal`), tank math (134 cm full depth plus a 27.5 cm sensor gap, so 27.5 cm reads full and 161.5 cm reads empty; the outdoor node does this math and sends `level_pct`), and drawing rules from `drawDashboard()` in `src/main.cpp`, with sample 7-day trend and rain data that you can adjust interactively.
 </Note>
 
 <Visibility for="agents">
@@ -57,7 +57,7 @@ export const EinkDashboardSimulator = () => {
   const capacity = 1600;
   const pct = Math.max(
     0,
-    Math.min(100, Math.floor(((153 - distance) / 128) * 100))
+    Math.min(100, Math.round(((161.5 - distance) / 134) * 100))
   );
   const currentGal = Math.floor((pct / 100) * capacity);
   const daysRemaining = dailyUse > 0 ? Math.floor(currentGal / dailyUse) : 0;
@@ -179,8 +179,8 @@ export const EinkDashboardSimulator = () => {
           </span>
           <input
             type="range"
-            min={25}
-            max={153}
+            min={20}
+            max={162}
             value={distance}
             onChange={(e) => setDistance(Number(e.target.value))}
           />
