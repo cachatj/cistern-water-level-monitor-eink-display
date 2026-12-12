@@ -42,8 +42,8 @@ Dedicate one pair of breadboard edge strips to `5V` and `GND`, and the opposite 
     - **`10 kOhm` pull-up resistor** from `D27` to the breadboard 3.3 V rail
   </Tab>
 
-  <Tab title="OLED debug display">
-    Wire the 0.96-inch SSD1306 OLED (I2C address `0x3C`) for bench diagnostics only. Remove it before outdoor field deployment to avoid continuous current draw.
+  <Tab title="OLED status display">
+    Wire the 0.96-inch SSD1306 OLED (I2C address `0x3C`). This is the same status display that later goes inside the outdoor box.
 
     - **VCC** to breadboard 3.3 V rail
     - **GND** to breadboard GND rail
@@ -60,8 +60,14 @@ Dedicate one pair of breadboard edge strips to `5V` and `GND`, and the opposite 
     <Warning>
       Measure the junction voltage with a multimeter before connecting `D34`. It should read 2.4 to 2.5 V and **must be under 3.3 V**. Once connected, firmware computing `analogReadMilliVolts(34) * 2` should report roughly 5.0 V. In the field, move the top of the divider from the 5 V rail to TP4056 `B+`.
     </Warning>
+
+    The status display's battery percentage reads 100 on the bench, because 5 V is above a full cell.
   </Tab>
 </Tabs>
+
+## Leave `D35` unconnected on the bench
+
+The solar-sense input `D35` stays unconnected on the USB bench. Set `SOLAR_SENSE_WIRED = false` in the bench build of the outdoor firmware so it doesn't read the floating pin. You wire `D35` during [field assembly](/outdoor-node/field-power-assembly).
 
 ## Interactive divider and ultrasonic depth calculator
 
@@ -78,10 +84,11 @@ Key bench and calibration formulas:
 
 ## Bench verification checklist
 
-1. Verify every screw-terminal-to-ESP32 pin pair with continuity mode before powering USB.
+1. Verify every screw-terminal-to-ESP32 pin pair you use (`D5`, `D18`, `D21`, `D22`, `D27`, `D34`, `D35`, `VIN`, `3V3`, `GND`) with continuity mode before powering USB.
 2. Measure the battery-divider midpoint before plugging into `D34` (`< 3.3 V`).
 3. Measure distances to flat targets at least 25 cm away with a tape measure and compare against the JSN-SR04T output.
 4. Tip the rain gauge bucket manually and verify every tip increments the firmware counter once.
+5. Check that the OLED shows **Tank**, **Batt**, and **WiFi**.
 
 export const SensorMathCalculator = () => {
   const [tab, setTab] = useState("depth");

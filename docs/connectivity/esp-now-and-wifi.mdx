@@ -78,4 +78,7 @@ The outdoor firmware lives in the separate `cistern-water-level-monitor` reposit
 - **Tank math:** Full water is 134 cm deep, and the sensor face sits `gap` cm above it (about 27.5 cm). Depth = (134 + gap) − distance, and % = depth ÷ 134.
 - **Rain gauge deep-sleep wake (`GPIO 27`):** `ext0` wake on `LOW`, with the count kept in `RTC_DATA_ATTR` memory. Wait for the pin to return `HIGH` before sleeping again.
 - **Battery ADC (`GPIO 34`):** 32 readings of `analogReadMilliVolts(34)`, a trimmed mean, × 2 for the 100 kΩ / 100 kΩ divider, then smoothed across wakes.
+- **Charging (`GPIO 35`):** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads at least 4.5 V and the battery under 4.15 V.
+- **Status display:** The OLED shows for 60 seconds after a `BOOT` press (GPIO 0, `ext1` wake on `LOW`) and after first power-up. Timer and rain wakes leave it off, and the firmware sends `SSD1306_DISPLAYOFF` before deep sleep. It shows **Tank** (% with the distance in cm, or "full"), **Batt** (% with the voltage, flashing about once a second while charging), and **WiFi** (`WIFI_SSID` when the CrowPanel acknowledged the last packet, otherwise `None`).
+- **Use `BOOT`, not `EN`:** `EN` resets the chip and clears the rain count held since the last report.
 - **Rainfall calibration:** 0.3 mm per tip (MISOL spec) by default. The CrowPanel applies the factor, and you can change it on the admin page after a measured test pour.
