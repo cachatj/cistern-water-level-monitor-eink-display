@@ -8,6 +8,7 @@
 #include <Update.h>
 #include <MD5Builder.h>
 #include <ArduinoJson.h>
+#include <vector>
 
 #ifndef ADMIN_USER
 #define ADMIN_USER "admin"
@@ -15,6 +16,8 @@
 #ifndef ADMIN_PASS
 #error "Add #define ADMIN_PASS \"...\" to include/secrets.h"
 #endif
+
+void loadTrendDataFromSD();  // main.cpp
 
 static WebServer server(8080);
 static bool restartPending = false;
@@ -129,6 +132,61 @@ static void handleSettings() {
   if (nodeChange) settings.configVer++;
   settingsSave();
   handleStatus();
+}
+
+// Remove history rows by timestamp, e.g. readings logged during a test.
+// Body: {"measured_on":[1797177475, ...]} (a single number also works).
+static void handleHistoryDelete() {
+  if (!requireAuth()) return;
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain"))) {
+    server.send(400, "text/plain", "Bad JSON");
+    return;
+  }
+  std::vector<String> prefixes;
+  JsonVariant v = in["measured_on"];
+  if (v.is<JsonArray>()) {
+    for (JsonVariant t : v.as<JsonArray>()) prefixes.push_back(String(t.as<uint32_t>()) + ",");
+  } else if (v.is<uint32_t>()) {
+    prefixes.push_back(String(v.as<uint32_t>()) + ",");
+  }
+  if (prefixes.empty()) {
+    server.send(400, "text/plain", "Give measured_on as a number or a list of numbers");
+    return;
+  }
+
+  File src = SD.open(HISTORY_CSV_PATH, FILE_READ);
+  if (!src) {
+    server.send(404, "text/plain", "No history file");
+    return;
+  }
+  SD.remove("/history.new");
+  File dst = SD.open("/history.new", FILE_WRITE);
+  if (!dst) {
+    src.close();
+    server.send(500, "text/plain", "Can't write to microSD");
+    return;
+  }
+  int removed = 0, kept = 0;
+  while (src.available()) {
+    String line = src.readStringUntil('\n');
+    bool drop = false;
+    for (const String &p : prefixes) if (line.startsWith(p)) { drop = true; break; }
+    if (drop) { removed++; continue; }
+    dst.print(line);
+    dst.print('\n');
+    kept++;
+  }
+  src.close();
+  dst.close();
+  if (removed) {
+    SD.remove(HISTORY_CSV_PATH);
+    SD.rename("/history.new", HISTORY_CSV_PATH);
+    loadTrendDataFromSD();  // the e-paper picks it up on its next redraw
+  } else {
+    SD.remove("/history.new");
+  }
+  server.send(200, "application/json", "{\"removed\":" + String(removed) + ",\"kept\":" + String(kept) + "}");
 }
 
 // Download the queued node image (the node itself gets it over ESP-NOW).
@@ -259,6 +317,7 @@ void adminWebBegin() {
   server.on("/data.csv", HTTP_GET, handleCsv);
   server.on("/api/settings", HTTP_POST, handleSettings);
   server.on("/node.bin", HTTP_GET, handleNodeBin);
+  server.on("/api/history/delete", HTTP_POST, handleHistoryDelete);
   server.on("/api/node/firmware", HTTP_POST, handleNodeUploadDone, handleNodeUploadChunk);
   server.on("/api/node/cancel", HTTP_POST, handleCancelNodeUpdate);
   server.on("/api/update", HTTP_POST, handlePanelUploadDone, handlePanelUploadChunk);

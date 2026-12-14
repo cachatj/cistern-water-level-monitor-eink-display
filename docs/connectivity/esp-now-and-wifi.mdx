@@ -13,7 +13,7 @@ Configure your router and firmware to satisfy five link rules:
 
 1. **2.4 GHz band required:** ESP32 radios support 2.4 GHz only. Your IoT SSID must broadcast on 2.4 GHz (a shared dual-band SSID that includes 2.4 GHz works).
 2. **Fixed Wi-Fi channel (1, 6, or 11):** Disable automatic channel selection on your router's 2.4 GHz radio and lock it to channel **1**, **6**, or **11**. While joined to Wi-Fi, the CrowPanel radio stays locked to the router's channel, and ESP-NOW packets only arrive when the outdoor sender transmits on that same channel.
-3. **Outdoor channel-scan recovery:** If an ESP-NOW transmission fails (for example, after a router change), the outdoor node scans for the IoT SSID to discover the new channel without joining the network.
+3. **Outdoor channel recovery:** If an ESP-NOW transmission fails (for example, after a router change), the outdoor node tries channels 1 to 13 until the CrowPanel acknowledges, then takes the exact channel from the CrowPanel's reply. It never joins the network.
 4. **CrowPanel MAC pairing:** When the CrowPanel boots and joins Wi-Fi, record its MAC address and configure it as the ESP-NOW peer address in the outdoor node's `include/secrets.h`.
 5. **Disable Wi-Fi power saving on the receiver:** Call `WiFi.setSleep(false)` on the USB-powered CrowPanel so its radio does not sleep between beacons and drop incoming ESP-NOW packets.
 
@@ -51,8 +51,10 @@ The outdoor node sends one JSON report per wake, at most 250 bytes. The node doe
 The receive callback answers each report straight away, while the node listens for about 300 ms after its ACK. The reply carries the settings from the admin page:
 
 ```json Reply (CrowPanel to node)
-{"cv":3,"gap":27.5,"int":15}
+{"cv":3,"gap":27.5,"int":15,"ch":1}
 ```
+
+`ch` is the CrowPanel's current Wi-Fi channel. The node switches to it for its next report, because a neighbouring channel still gets through, but more weakly.
 
 When the `cv` differs from its own, the node saves `gap` (sensor face to full-water line, cm) and `int` (report interval, min) to NVS.
 
@@ -78,7 +80,7 @@ The outdoor firmware lives in the separate `cistern-water-level-monitor` reposit
 - **Tank math:** Full water is 134 cm deep, and the sensor face sits `gap` cm above it (about 27.5 cm). Depth = (134 + gap) − distance, and % = depth ÷ 134.
 - **Rain gauge deep-sleep wake (`GPIO 27`):** `ext0` wake on `LOW`, with the count kept in `RTC_DATA_ATTR` memory. Wait for the pin to return `HIGH` before sleeping again.
 - **Battery ADC (`GPIO 34`):** 32 readings of `analogReadMilliVolts(34)`, a trimmed mean, × 2 for the 100 kΩ / 100 kΩ divider, then smoothed across wakes.
-- **Charging (`GPIO 35`):** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads at least 4.5 V and the battery under 4.15 V.
-- **Status display:** The OLED shows for 60 seconds after a `BOOT` press (GPIO 0, `ext1` wake on `LOW`) and after first power-up. Timer and rain wakes leave it off, and the firmware sends `SSD1306_DISPLAYOFF` before deep sleep. It shows **Tank** (% with the distance in cm, or "full"), **Batt** (% with the voltage, flashing about once a second while charging), and **WiFi** (`WIFI_SSID` when the CrowPanel acknowledged the last packet, otherwise `None`).
+- **Charging (`GPIO 35`):** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads at least 3.8 V and above the battery voltage, and the battery reads under 4.15 V. While charging, the TP4056 pulls the panel down to just above the battery (for example 4.03 V panel and 3.93 V battery in sun), so a fixed 4.5 V threshold missed real charging. A dark panel reads about 0.3 V.
+- **Status display:** The OLED shows for 60 seconds after a `BOOT` press (GPIO 0, `ext1` wake on `LOW`) and after first power-up. Timer and rain wakes leave it off, and the firmware sends `SSD1306_DISPLAYOFF` before deep sleep. It shows **Tank** (% with the distance in cm, or "full"), **Batt** (% with the voltage, flashing about once a second while charging), and **Link** (`OK ch <n>` when the CrowPanel acknowledged the last ESP-NOW packet, otherwise `None`).
 - **Use `BOOT`, not `EN`:** `EN` resets the chip and clears the rain count held since the last report.
 - **Rainfall calibration:** 0.3 mm per tip (MISOL spec) by default. The CrowPanel applies the factor, and you can change it on the admin page after a measured test pour.

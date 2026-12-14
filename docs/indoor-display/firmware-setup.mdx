@@ -80,7 +80,7 @@ Before building and flashing `src/main.cpp`, review these three configuration ar
 
 ## Tank calibration settings
 
-Calibration is no longer compiled in. Set it on the admin page (`http://cistern.local:8080/`, under **Settings**). The values are stored in NVS and survive reboots and OTA updates.
+Calibration is no longer compiled in. Set it on the admin page (`http://192.168.194.113:8080/`, under **Settings**). The values are stored in NVS and survive reboots and OTA updates.
 
 | Setting | Default | Used by | Purpose |
 | --- | --- | --- | --- |
@@ -118,5 +118,7 @@ Once flashed by USB, the CrowPanel can be updated without a cable:
 export CISTERN_ADMIN_PASS='<ADMIN_PASS>'
 pio run -e ota -t upload
 ```
+
+The `ota` environment uploads to the CrowPanel's IP address, because mDNS `cistern.local` doesn't cross the router's subnets. Set `upload_port` in `platformio.ini` to the IP your CrowPanel prints in the serial log at boot. If the router assigns a new IP, update `upload_port`; a DHCP reservation on the router prevents that.
 
 You can also upload `firmware.bin` from the admin page. For both boards, including the outdoor node, see `how_to_update_OTA.md` in the repo root, and [Admin page](/indoor-display/admin-page).

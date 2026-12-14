@@ -46,6 +46,8 @@ void rebuildReply() {
   doc["cv"] = settings.configVer;
   doc["gap"] = serialized(String(settings.gapCm, 1));
   doc["int"] = settings.intervalMin;
+  uint8_t ch = WiFi.channel();
+  if (ch) doc["ch"] = ch;  // lets the node move to this exact channel
   char plain[250];
   size_t plainLen = serializeJson(doc, plain, sizeof(plain));
   if (settings.pendingMd5[0]) {
