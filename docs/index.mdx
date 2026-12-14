@@ -11,7 +11,7 @@ Cistern Water Level Monitor tracks rainwater storage levels and localized rainfa
 
 Connecting to a Wi-Fi router on every wake cycle drains a battery-powered outdoor sensor quickly, and an ESP32 in deep sleep cannot answer Apple HomeKit queries. Splitting the system into an outdoor publisher and an indoor bridge solves both constraints:
 
-- **Node 1 (Outdoor publisher):** An ELEGOO ESP32 board powered by a 5 W solar panel, a TP4056 charger, two parallel 18650 cells, and a Pololu U3V16F5 5 V step-up regulator. It spends most of its time in deep sleep and transmits readings over **ESP-NOW only**, without ever joining Wi-Fi. During bench testing, a 0.96-inch SSD1306 OLED shows live debug readings.
+- **Node 1 (Outdoor publisher):** An ELEGOO ESP32 board powered by a 5 W solar panel, a TP4056 charger, two parallel 18650 cells, and a Pololu U3V16F5 5 V step-up regulator. It spends most of its time in deep sleep and transmits readings over **ESP-NOW only**, without ever joining Wi-Fi. A 0.96-inch SSD1306 OLED inside the outdoor box shows the node's status on demand, so you can check it without a computer.
 - **Node 2 (Indoor subscriber and Wi-Fi bridge):** An ELECROW CrowPanel 5.79-inch E-Paper HMI (ESP32-S3, 272x792 pixels) powered continuously over USB-C. It receives ESP-NOW packets from Node 1, updates the e-ink dashboard, appends records to `/cistern_history.csv` on microSD, stays joined to your 2.4 GHz IoT Wi-Fi network for NTP time sync, and serves HomeKit characteristics through HomeSpan.
 
 ## End-to-end data flow
@@ -36,7 +36,7 @@ End-to-end data flow stages:
     Follow the six-phase build order from USB bench testing to IP67 field deployment.
   </Card>
   <Card title="Bill of materials" icon="list-checks" href="/hardware/bill-of-materials">
-    Review every part, arrival test check, and the six electrical design changes.
+    Review every part, arrival test check, and the seven electrical design changes.
   </Card>
   <Card title="Outdoor node wiring" icon="cpu" href="/outdoor-node/bench-wiring">
     Wire the ultrasonic voltage divider, rain gauge pull-up, and EPLZON junction board.

@@ -2,10 +2,10 @@
 title: "Outdoor ESP32 pin map and screw-terminal adapter"
 sidebarTitle: "Pin map"
 description: "Reference every outdoor ELEGOO ESP32 board label, GPIO number, screw-terminal position, and sensor connection for bench and field wiring."
-keywords: ["pin map", "ESP32", "GPIO", "screw terminal", "D5", "D18", "D27", "D34", "pinout"]
+keywords: ["pin map", "ESP32", "GPIO", "screw terminal", "D5", "D18", "D27", "D34", "D35", "pinout"]
 ---
 
-The outdoor sensor node uses a 30-pin ELEGOO ESP32 development board seated in a matching 30-pin screw-terminal adapter. All wiring guides reference the **board labels** printed beside each pin (`D5`, `D18`, `D27`, `D34`, `D21`, `D22`, `VIN`, `3V3`, `GND`), while firmware references the corresponding GPIO number (for example, `pinMode(18, INPUT)` for `D18`).
+The outdoor sensor node uses a 30-pin ELEGOO ESP32 development board seated in a matching 30-pin screw-terminal adapter. All wiring guides reference the **board labels** printed beside each pin (`D5`, `D18`, `D27`, `D34`, `D35`, `D21`, `D22`, `VIN`, `3V3`, `GND`), while firmware references the corresponding GPIO number (for example, `pinMode(18, INPUT)` for `D18`).
 
 <Warning>
   Hold the screw-terminal adapter with the ESP32 antenna at the top and the USB-C port at the bottom. Each terminal block includes one extra unlabeled screw at the very top: leave both unlabeled top screws empty.
@@ -25,11 +25,14 @@ Select any active terminal on the left (`L1` to `L15`) or right (`R1` to `R15`) 
 | `D18` | 18 | R7 | JSN-SR04T Echo | Must pass through a 1 kOhm / 2 kOhm divider (`2.2 kOhm` parallel `22 kOhm`). |
 | `D27` | 27 | L10 | Rain gauge | Requires external 10 kOhm pull-up to 3.3 V. RTC GPIO supports `ext0` deep-sleep wake. |
 | `D34` | 34 | L4 | Battery divider midpoint | Input-only ADC1 pin (continues operating reliably alongside radio activity). |
-| `D21` | 21 | R5 | OLED SDA | Bench testing only (I2C address `0x3C`). |
-| `D22` | 22 | R2 | OLED SCL | Bench testing only (I2C address `0x3C`). |
+| `D35` | 35 | L5 | Solar-sense divider midpoint | Field build only. Input-only ADC1 pin. 100 kOhm / 100 kOhm from TP4056 `IN+`. |
+| `D21` | 21 | R5 | OLED SDA | Status display, bench and field (I2C address `0x3C`). |
+| `D22` | 22 | R2 | OLED SCL | Status display, bench and field (I2C address `0x3C`). |
 | `VIN` | N/A | L15 | 5 V rail | Outputs USB 5 V on the bench; receives regulated 5 V from Pololu U3V16F5 in the field. |
 | `3V3` | N/A | R15 | 3.3 V rail | Regulated 3.3 V output from the ESP32 board. |
 | `GND` | N/A | L14, R14 | Ground | Use either GND terminal; tie all module grounds together. |
+
+The ESP32's `BOOT` button (GPIO 0) wakes the node and turns the status display on. It needs no wiring.
 
 ## Other board labels to know
 
@@ -50,6 +53,15 @@ export const Esp32PinExplorer = () => {
       category: "sensor",
       notes:
         "Input-only ADC1 channel. Connects to the midpoint of the 100 kOhm / 100 kOhm divider (5 V bench stand-in or TP4056 B+ in the field). Must stay below 3.3 V.",
+    },
+    L5: {
+      pos: "L5",
+      label: "D35",
+      gpio: "GPIO 35",
+      role: "Solar-sense divider midpoint (field only)",
+      category: "sensor",
+      notes:
+        "Input-only ADC1 channel. Connects to the midpoint of the 100 kOhm / 100 kOhm divider from TP4056 IN+, so the firmware can tell when the panel is charging the cells. A 6.0 V panel gives 3.0 V at the pin. Leave it unconnected on the USB bench.",
     },
     L10: {
       pos: "L10",
@@ -81,17 +93,17 @@ export const Esp32PinExplorer = () => {
       pos: "R2",
       label: "D22",
       gpio: "GPIO 22",
-      role: "OLED SCL (bench only)",
-      category: "bench",
-      notes: "I2C clock line for the 0.96-inch SSD1306 bench debug display (address 0x3C). Removed for outdoor deployment.",
+      role: "OLED SCL (status display)",
+      category: "display",
+      notes: "I2C clock line for the 0.96-inch SSD1306 status display (address 0x3C). Used on the bench and in the field build.",
     },
     R5: {
       pos: "R5",
       label: "D21",
       gpio: "GPIO 21",
-      role: "OLED SDA (bench only)",
-      category: "bench",
-      notes: "I2C data line for the 0.96-inch SSD1306 bench debug display (address 0x3C). Removed for outdoor deployment.",
+      role: "OLED SDA (status display)",
+      category: "display",
+      notes: "I2C data line for the 0.96-inch SSD1306 status display (address 0x3C). Used on the bench and in the field build.",
     },
     R7: {
       pos: "R7",
@@ -124,7 +136,7 @@ export const Esp32PinExplorer = () => {
       gpio: "3.3 V rail",
       role: "3.3 V regulated output",
       category: "power",
-      notes: "Supplies 3.3 V to the 10 kOhm rain-gauge pull-up resistor and, on the bench, the SSD1306 OLED VCC.",
+      notes: "Supplies 3.3 V to the 10 kOhm rain-gauge pull-up resistor and the SSD1306 OLED VCC.",
     },
   };
 
@@ -132,7 +144,7 @@ export const Esp32PinExplorer = () => {
   const colors = {
     sensor: "#0284C7",
     power: "#D97706",
-    bench: "#7C3AED",
+    display: "#7C3AED",
     unused: "rgba(127,127,127,.2)",
   };
 
@@ -205,8 +217,8 @@ export const Esp32PinExplorer = () => {
           Power rail
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 10, height: 10, borderRadius: 3, background: colors.bench }} />
-          Bench OLED only
+          <span style={{ width: 10, height: 10, borderRadius: 3, background: colors.display }} />
+          OLED status display
         </span>
       </div>
 

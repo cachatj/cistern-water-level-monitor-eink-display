@@ -15,19 +15,24 @@ Wire the power stages in this exact sequence:
 2. **TP4056 to 18650 cells:** Connect TP4056 `B+` and `B-` to the parallel 2-slot 18650 holder.
 3. **TP4056 output to boost regulator:** Connect TP4056 `OUT+` to Pololu U3V16F5 `VIN`, and TP4056 `OUT-` to U3V16F5 `GND`.
 4. **Boost regulator to 5 V rail:** Connect U3V16F5 `VOUT` to the junction board's 5 V rail, which powers both ESP32 `VIN` and JSN-SR04T `5V`.
-5. **Common ground and battery telemetry:** Tie all grounds together on the junction board. Move the top of the 100 kOhm / 100 kOhm battery divider to TP4056 `B+` (`4.2 V` max produces `2.1 V` at `D34`). Sensor wiring stays identical to the [bench test](/outdoor-node/bench-wiring) without the OLED.
+5. **Common ground and battery telemetry:** Tie all grounds together on the junction board. Move the top of the 100 kOhm / 100 kOhm battery divider to TP4056 `B+` (`4.2 V` max produces `2.1 V` at `D34`).
+6. **Solar sense:** Wire TP4056 `IN+` through 100 kOhm to `D35`, and `D35` through 100 kOhm to GND (`6.0 V` max produces `3.0 V` at `D35`). Measure the midpoint in full sun before connecting `D35`. It must read `<= 3.0 V`.
+
+Sensor and OLED wiring stays identical to the [bench test](/outdoor-node/bench-wiring).
 
 <Warning>
-  Verify three measurements before connecting the ESP32: parallel holder leads must read `<= 4.2 V` with both cells inserted, solar open-circuit voltage in full sun must read `<= 6.0 V` (TP4056 absolute max is `6.5 V`), and unloaded U3V16F5 `VOUT` must read `4.8 to 5.2 V`. The U3V16F5 has no reverse-polarity protection.
+  Verify four measurements before connecting the ESP32: parallel holder leads must read `<= 4.2 V` with both cells inserted, solar open-circuit voltage in full sun must read `<= 6.0 V` (TP4056 absolute max is `6.5 V`), unloaded U3V16F5 `VOUT` must read `4.8 to 5.2 V`, and the solar-sense midpoint must read `<= 3.0 V` in full sun. The U3V16F5 has no reverse-polarity protection.
 </Warning>
+
+After you connect the ESP32, press `BOOT` and confirm the **Batt** line on the status display flashes in sun and stops flashing when you cover the panel.
 
 ## Power budget estimate
 
-During deep sleep, the ELEGOO dev board's AMS1117 regulator, its onboard power LED, and the JSN-SR04T (~5 mA idle) remain powered. Expect roughly **15 to 20 mA** of battery draw while asleep rather than microamps. Two parallel 18650 cells (~5 to 6 Ah combined capacity) provide approximately **10 to 15 days of autonomy** with no sunlight, while the 5 W solar panel recharges the pack on sunny days. Verify actual sleep current on the bench with your multimeter in series with the battery.
+During deep sleep, the ELEGOO dev board's AMS1117 regulator, its onboard power LED, and the JSN-SR04T (~5 mA idle) remain powered. Expect roughly **15 to 20 mA** of battery draw while asleep rather than microamps. The OLED is switched off between `BOOT` presses and draws only microamps, so 60 seconds on per press is negligible. The solar-sense divider draws about 25 uA from the panel in sun and nothing from the cells. Two parallel 18650 cells (~5 to 6 Ah combined capacity) provide approximately **10 to 15 days of autonomy** with no sunlight, while the 5 W solar panel recharges the pack on sunny days. Verify actual sleep current on the bench with your multimeter in series with the battery.
 
 ## EPLZON junction board assembly
 
-Keep the ESP32 on its screw-terminal adapter and mount the TP4056 and Pololu U3V16F5 directly onto the enclosure's mounting plate. One EPLZON 2.0" x 1.5" solderable mini breadboard (17 columns, rows `A` through `J`) holds all six resistors, one ground jumper, and the shared 5 V, 3.3 V, and GND rails.
+Keep the ESP32 on its screw-terminal adapter and mount the TP4056 and Pololu U3V16F5 directly onto the enclosure's mounting plate. One EPLZON 2.0" x 1.5" solderable mini breadboard (17 columns, rows `A` through `J`) holds all eight resistors, one ground jumper, and the shared 5 V, 3.3 V, and GND rails.
 
 On EPLZON boards, holes `A` through `E` in each numbered column are tied together as one 5-hole strip, and holes `F` through `J` form a separate 5-hole strip. Before soldering, verify with continuity mode that two holes in the same 5-hole strip beep. Hold the board component-side up with **column 1 on the left** and **row J at the top**.
 
@@ -39,7 +44,7 @@ Click any strip or component below to inspect its exact holes, resistor color ba
 
 ### Resistors and jumper wire
 
-Solder the six 1% metal-film resistors flat with their legs spaced 4 holes apart, plus one jumper joining the two GND strips on column 9:
+Solder the eight 1% metal-film resistors flat with their legs spaced 4 holes apart, plus one jumper joining the two GND strips on column 9:
 
 | Part | Holes | Color bands (1% metal film) |
 | --- | --- | --- |
@@ -49,6 +54,8 @@ Solder the six 1% metal-film resistors flat with their legs spaced 4 holes apart
 | R3 (10 kOhm) | `13A` to `17A` | brown, black, black, red, brown |
 | R4 (100 kOhm) | `1J` to `5J` | brown, black, black, orange, brown |
 | R5 (100 kOhm) | `5I` to `9I` | brown, black, black, orange, brown |
+| R6 (100 kOhm) | `13I` to `17I` | brown, black, black, orange, brown |
+| R7 (100 kOhm) | `9J` to `13J` | brown, black, black, orange, brown |
 | Jumper wire | `9E` to `9F` | Joins lower and upper GND strips on column 9 |
 
 ### Junction board wire connections
@@ -57,17 +64,19 @@ Use **red** wire for 5 V, **orange** for 3.3 V, and **black** for GND so strips 
 
 | Strip | Hole | Connects to |
 | --- | --- | --- |
-| 5V | `13F` | U3V16F5 `VOUT` |
-| 5V | `13G` | ESP32 `VIN` terminal |
-| 5V | `13H` | JSN-SR04T `5V` |
+| 5V | `15F` | U3V16F5 `VOUT` |
+| 5V | `15G` | ESP32 `VIN` terminal |
+| 5V | `15H` | JSN-SR04T `VCC` |
 | 3V3 | `17C` | ESP32 `3V3` terminal |
-| GND | `9J` | TP4056 `OUT-` |
+| 3V3 | `17B` | OLED `VCC` |
 | GND | `9H` | U3V16F5 `GND` |
-| GND | `9G` | ESP32 `GND` terminal |
+| GND | `9G` | ESP32 `GND` terminal (right block) |
 | GND | `9D` | JSN-SR04T `GND` |
 | GND | `9A` | Rain gauge wire A |
 | B+ | `1H` | TP4056 `B+` (second wire on that pad) |
 | Battery | `5G` | ESP32 `D34` terminal |
+| Panel | `17J` | TP4056 `IN+` (second wire on that pad) |
+| Solar | `13G` | ESP32 `D35` terminal |
 | Echo in | `1C` | JSN-SR04T `Echo` |
 | Echo | `5D` | ESP32 `D18` terminal |
 | Rain | `13E` | Rain gauge wire B |
@@ -75,10 +84,11 @@ Use **red** wire for 5 V, **orange** for 3.3 V, and **black** for GND so strips 
 
 ### Direct connections (bypassing the junction board)
 
-Wire these four links directly between their respective modules:
+Wire these links directly between their respective modules:
 
 - JSN-SR04T `Trig` to ESP32 `D5` terminal
-- TP4056 `OUT+` to U3V16F5 `VIN`
+- OLED `SDA` to the `D21` terminal, OLED `SCL` to the `D22` terminal, and OLED `GND` to the ESP32 `GND` terminal on the left block (L14)
+- TP4056 `OUT+` to U3V16F5 `VIN`, and TP4056 `OUT-` to U3V16F5 `GND` (ground then reaches the junction board through the `9H` wire)
 - Solar panel leads to TP4056 `IN+` / `IN-`
 - Parallel 18650 cell holder to TP4056 `B+` / `B-`
 
@@ -93,10 +103,14 @@ Wire these four links directly between their respective modules:
     Mount the waterproof transducer at least **25 cm above the highest (overflow) water level**, pointing straight down and clear of cistern walls or pipes.
   </Step>
   <Step title="Drill cable gland entries">
-    Drill three 1/2-inch (12.5 mm) holes in the RTHIEAI IP67 junction box for the PG7 nylon cable glands carrying the solar panel, ultrasonic probe, and rain-gauge cables.
+    Drill three 1/2-inch (12.5 mm) holes in the RTHIEAI IP67 junction box for the PG7 nylon cable glands carrying the solar panel, ultrasonic probe, and rain-gauge cables. The OLED sits inside the box and needs no gland.
   </Step>
   <Step title="Mount and seal">
-    Secure the ESP32 screw-terminal adapter, EPLZON junction board, TP4056, Pololu U3V16F5, and 18650 holder to the internal mounting plate. Seal all cable gland entries with silicone sealant before closing the hinged lid.
+    Secure the ESP32 screw-terminal adapter, EPLZON junction board, TP4056, Pololu U3V16F5, and 18650 holder to the internal mounting plate. Leave the ESP32's `BOOT` button easy to reach with the lid open.
+
+    Mount the OLED facing the clear lid so you can read it without opening the box. Keep it out of direct sun if the box faces south.
+
+    Seal all cable gland entries with silicone sealant before closing the hinged lid.
   </Step>
 </Steps>
 
@@ -138,7 +152,7 @@ export const JunctionBoardExplorer = () => {
       name: "Rain gauge and 3.3 V pull-up",
       color: "#EA580C",
       summary:
-        "Pulls the rain gauge strip (13D ESP32 D27, 13E rain wire B) up to ESP32 3V3 (17C) via R3 10 kOhm (13A-17A).",
+        "Pulls the rain gauge strip (13D ESP32 D27, 13E rain wire B) up to ESP32 3V3 (17C) via R3 10 kOhm (13A-17A). The same 3V3 strip feeds OLED VCC (17B).",
       components: [
         { label: "R3 10k", c1: 13, r1: "A", c2: 17, r2: "A", detail: "13A-17A · brown black black red brown" },
       ],
@@ -146,6 +160,22 @@ export const JunctionBoardExplorer = () => {
         { col: 13, row: "E", label: "Rain wire B" },
         { col: 13, row: "D", label: "ESP32 D27" },
         { col: 17, row: "C", label: "ESP32 3V3" },
+        { col: 17, row: "B", label: "OLED VCC" },
+      ],
+    },
+    {
+      id: "solar",
+      name: "Solar-sense divider",
+      color: "#CA8A04",
+      summary:
+        "Divides TP4056 IN+ (17J) by 2 using R6 100 kOhm (13I-17I) and R7 100 kOhm (9J-13J) into ESP32 D35 (13G), keeping a 6.0 V panel at 3.0 V on the ADC pin.",
+      components: [
+        { label: "R6 100k", c1: 13, r1: "I", c2: 17, r2: "I", detail: "13I-17I · brown black black orange brown" },
+        { label: "R7 100k", c1: 9, r1: "J", c2: 13, r2: "J", detail: "9J-13J · brown black black orange brown" },
+      ],
+      wires: [
+        { col: 17, row: "J", label: "TP4056 IN+" },
+        { col: 13, row: "G", label: "ESP32 D35" },
       ],
     },
     {
@@ -153,12 +183,12 @@ export const JunctionBoardExplorer = () => {
       name: "Shared 5 V rail",
       color: "#DC2626",
       summary:
-        "Column 13 upper strip (F-J) distributes regulated 5 V from U3V16F5 VOUT (13F) to ESP32 VIN (13G) and JSN-SR04T 5V (13H). Use red wire.",
+        "Column 15 upper strip (F-J) distributes regulated 5 V from U3V16F5 VOUT (15F) to ESP32 VIN (15G) and JSN-SR04T VCC (15H). Use red wire.",
       components: [],
       wires: [
-        { col: 13, row: "F", label: "U3V16F5 VOUT" },
-        { col: 13, row: "G", label: "ESP32 VIN" },
-        { col: 13, row: "H", label: "JSN-SR04T 5V" },
+        { col: 15, row: "F", label: "U3V16F5 VOUT" },
+        { col: 15, row: "G", label: "ESP32 VIN" },
+        { col: 15, row: "H", label: "JSN-SR04T VCC" },
       ],
     },
     {
@@ -166,12 +196,11 @@ export const JunctionBoardExplorer = () => {
       name: "Common GND bus",
       color: "#475569",
       summary:
-        "Column 9 spans both halves via a jumper wire from 9E to 9F, tying TP4056 OUT- (9J), U3V16F5 GND (9H), ESP32 GND (9G), JSN-SR04T GND (9D), and rain wire A (9A). Use black wire.",
+        "Column 9 spans both halves via a jumper wire from 9E to 9F, tying U3V16F5 GND (9H), ESP32 GND (9G), JSN-SR04T GND (9D), rain wire A (9A), and the bottom of R7 (9J). Use black wire.",
       components: [
         { label: "GND jumper", c1: 9, r1: "E", c2: 9, r2: "F", detail: "9E-9F · Joins upper and lower GND strips" },
       ],
       wires: [
-        { col: 9, row: "J", label: "TP4056 OUT-" },
         { col: 9, row: "H", label: "U3V16F5 GND" },
         { col: 9, row: "G", label: "ESP32 GND" },
         { col: 9, row: "D", label: "JSN-SR04T GND" },
@@ -314,7 +343,7 @@ export const JunctionBoardExplorer = () => {
         ))}
 
         {/* 5-hole strip background highlights for active columns */}
-        {[1, 5, 9, 13, 17].map((c) => (
+        {[1, 5, 9, 13, 15, 17].map((c) => (
           <g key={`strip-${c}`}>
             <rect
               x={colX(c) - 6}
@@ -446,7 +475,7 @@ export const JunctionBoardExplorer = () => {
           </>
         ) : (
           <div>
-            Showing all 6 resistors, the 9E-9F GND jumper, and all 15 wire landing holes across columns 1, 5, 9, 13, and 17. Select a circuit filter above to isolate its holes and color bands.
+            Showing all 8 resistors, the 9E-9F GND jumper, and all 17 wire landing holes across columns 1, 5, 9, 13, 15, and 17. Select a circuit filter above to isolate its holes and color bands.
           </div>
         )}
       </div>
