@@ -4,7 +4,7 @@ Both boards can be updated without a USB cable:
 
 | Board | Repo | How the update gets there |
 |---|---|---|
-| **CrowPanel** (indoor e-paper, ESP32-S3) | `cistern-water-level-monitor-eink-display` | Straight from your computer over Wi-Fi, to the CrowPanel at `cistern.local`. |
+| **CrowPanel** (indoor e-paper, ESP32-S3) | `cistern-water-level-monitor-eink-display` | Straight from your computer over Wi-Fi, to the CrowPanel at `192.168.194.113`. |
 | **Outdoor sensor node** (ESP32) | `cistern-water-level-monitor` | Your computer uploads it to the CrowPanel, which stores it on the microSD. On the node's next report, the CrowPanel sends it to the node over ESP-NOW. |
 
 The outdoor node never joins Wi-Fi. Its update travels over the same ESP-NOW radio link as its readings. That's why it works even though the router puts the two boards on different subnets (192.168.194.x and 192.168.251.x) and blocks traffic between them.
@@ -21,7 +21,7 @@ The outdoor node never joins Wi-Fi. Its update travels over the same ESP-NOW rad
 
     Add that line to `~/.zshrc` if you don't want to repeat it. If you change `ADMIN_PASS`, flash the CrowPanel once more (by USB, or by OTA with the old password still exported) so the new one takes effect.
 
-2.  **Network.** Your computer has to reach the CrowPanel. Check by opening the admin page: `http://cistern.local:8080/`, or `http://192.168.194.113:8080/` if `.local` names don't resolve. Log in as `admin` with the same password.
+2.  **Network.** Your computer has to reach the CrowPanel. Check by opening the admin page: `http://192.168.194.113:8080/`. `http://cistern.local:8080/` only works when your computer is on the same subnet as the CrowPanel. If the router ever gives the CrowPanel a new IP, update `upload_port` / `upload_command` in both repos' `platformio.ini`; a DHCP reservation on the router prevents that. Log in as `admin` with the same password.
 
 3.  **First flash by USB.** OTA only works once a board runs firmware that includes it. Both boards have it as of December 2026. If a board is ever re-flashed with older code, flash it by USB first.
 
@@ -40,7 +40,7 @@ export CISTERN_ADMIN_PASS='...'
 pio run -e ota -t upload
 ```
 
-*   This builds the firmware and sends it to `cistern.local` through HomeSpan's OTA server.
+*   This builds the firmware and sends it to the CrowPanel's IP through HomeSpan's OTA server.
 *   The progress bar should end with `Result: OK` and `Success`.
 *   The CrowPanel restarts by itself. About 20 seconds later the e-paper redraws and the admin page is back.
 
@@ -111,7 +111,7 @@ Click **Cancel pending** under **Outdoor node firmware**. The node then just rep
 
 | Symptom | What to do |
 |---|---|
-| `curl: (6) Could not resolve host: cistern.local` or the upload fails within a second | `.local` names sometimes don't resolve on the first try. Run the command again. If it keeps failing, replace `cistern.local` with the CrowPanel's IP in `upload_port` / `upload_command` in `platformio.ini`. |
+| `curl: (7) Failed to connect` / `No response from the ESP` | The CrowPanel's IP has changed. Find the new one (router client list, or the CrowPanel's serial log at boot) and update `upload_port` / `upload_command` in `platformio.ini`. If it was just a hiccup, run the command again. |
 | `curl: (22) ... 401` | The exported password doesn't match the CrowPanel's `ADMIN_PASS`. |
 | CrowPanel upload sits at 0% | espota has the CrowPanel connect back to your computer. Allow the incoming connection if macOS asks, then run it again. |
 | Node **Update** shows `fail:timeout@<offset>` | The node lost the CrowPanel partway through, often because of a weak signal at the cistern. The CrowPanel offers the update again on the next report. |

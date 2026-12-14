@@ -9,7 +9,7 @@ The CrowPanel serves a small admin page on your local network. The HTML, CSS and
 
 ## Opening it
 
-- **Address:** `http://cistern.local:8080/`. If `.local` names don't resolve, use the CrowPanel's IP on port 8080; the serial log prints it at boot.
+- **Address:** the CrowPanel's IP on port 8080, currently `http://192.168.194.113:8080/`. `http://cistern.local:8080/` only resolves from a computer on the same subnet as the CrowPanel, which the router doesn't guarantee; the serial log prints it at boot.
 - **Login:** user `admin`, password `ADMIN_PASS` from `include/secrets.h`.
 - **Port:** 8080, because HomeSpan uses port 80 for HomeKit.
 
@@ -60,6 +60,7 @@ The page uses these endpoints, which also work with `curl -u admin:<ADMIN_PASS>`
 | `GET /api/status` | Node, settings, update and CrowPanel status (JSON) |
 | `GET /data.csv` | The history file |
 | `POST /api/settings` | JSON with any of `gap_cm`, `interval_min`, `capacity_gal`, `mm_per_tip` |
+| `POST /api/history/delete` | Removes CSV rows by timestamp, for example readings logged during a test: `{"measured_on":1797177475}` or a list of timestamps. Returns how many rows were removed and kept. |
 | `POST /api/node/firmware` | Multipart upload (`firmware` field) of the node image, queued for the next report |
 | `POST /api/node/cancel` | Cancel a queued node update |
 | `GET /node.bin` | Download the queued node image |

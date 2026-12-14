@@ -974,6 +974,10 @@ void loop()
 
   adminWebLoop();
 
+  // The reply tells the node our channel; rebuild it if the router moves us.
+  static uint8_t replyChannel = 0;
+  if (WiFi.channel() != replyChannel) { replyChannel = WiFi.channel(); rebuildReply(); }
+
   // Continuously poll HomeSpan to respond to Apple HomeKit client requests
   homeSpan.poll();
   delay(transferring ? 1 : 10);  // answer chunk requests quickly during a node update

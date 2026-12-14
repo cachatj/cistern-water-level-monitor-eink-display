@@ -13,7 +13,7 @@ The project is split into two primary nodes:
 *   **Node 2 (Indoor Subscriber and Wi-Fi Bridge):** An ELECROW CrowPanel 5.79" E-Ink Display (ESP32-S3), powered over USB and always on.
     *   It receives Node 1's ESP-NOW payloads, updates the dashboard and logs every reading to its microSD card.
     *   It stays joined to the home 2.4 GHz IoT Wi-Fi network and publishes the readings to Apple Home through HomeSpan.
-    *   It serves an **admin web page** at `http://cistern.local:8080/`, with status, charts, the CSV download, settings and firmware updates for both boards. See [Admin Page](#admin-page-crowpanel) and [how_to_update_OTA.md](how_to_update_OTA.md).
+    *   It serves an **admin web page** at `http://192.168.194.113:8080/`, with status, charts, the CSV download, settings and firmware updates for both boards. See [Admin Page](#admin-page-crowpanel) and [how_to_update_OTA.md](how_to_update_OTA.md).
 
 ## Network Setup (Wi-Fi and ESP-NOW)
 
@@ -23,17 +23,17 @@ Only the CrowPanel joins Wi-Fi. The outdoor node talks to it over ESP-NOW, a dir
 2.  **Fixed channel:** In the router, set the 2.4 GHz channel to **1, 6, or 11** instead of auto.
     *   While the CrowPanel is joined to Wi-Fi, its radio stays on the router's channel.
     *   ESP-NOW only works when the sender is on that same channel, so the outdoor node is set to it in firmware.
-    *   If a send fails, the outdoor node scans for the network to find its new channel. It does this without joining the network.
+    *   If a send fails, the outdoor node tries channels 1–13 until the CrowPanel acknowledges, then takes the exact channel from the CrowPanel's reply. It never joins the network.
 3.  **CrowPanel MAC:** The CrowPanel prints its MAC address when it joins Wi-Fi. Enter that address in the outdoor node's firmware as its ESP-NOW peer.
 4.  **Credentials stay out of GitHub:** The network name, password, channel and CrowPanel MAC live in `include/secrets.h` in each repo.
     *   That file is listed in `.gitignore`.
     *   Commit a `secrets.example.h` with placeholder values instead.
 5.  **Reliable receiving:** On the CrowPanel, turn off Wi-Fi power saving with `WiFi.setSleep(false)`. Otherwise it can miss ESP-NOW packets. It runs on USB power, so the extra draw doesn't matter.
 6.  **Smart-home apps:** HomeSpan works with Apple Home only. Google Home support needs a different approach and is an open decision.
-7.  **Separate subnets:** The router puts devices on this SSID onto more than one subnet. The CrowPanel gets 192.168.194.x and the node gets 192.168.251.x, and traffic between them is blocked.
+7.  **Separate subnets:** The router puts devices on this SSID onto more than one subnet. The CrowPanel and the node can land on different ones (for example 192.168.194.x and 192.168.251.x; the CrowPanel is at 192.168.194.113 as of December 2026), and traffic between them is blocked.
     *   ESP-NOW doesn't go through the router, so it isn't affected.
     *   This is why node firmware updates travel over ESP-NOW and not HTTP.
-8.  **Status display's WiFi line:** The outdoor node shows the network name when the CrowPanel acknowledged its last ESP-NOW packet, and `None` when it didn't. The CrowPanel only listens on the router's channel while it is joined to that network, so an acknowledgment means the readings are reaching the home network.
+8.  **Status display's Link line:** The outdoor node shows `OK ch <n>` when the CrowPanel acknowledged its last ESP-NOW packet, and `None` when it didn't. The CrowPanel only listens on the router's channel while it is joined to that network, so an acknowledgment means the readings are reaching the home network.
 
 ## Hardware Manifest
 
@@ -204,7 +204,7 @@ Sensor and OLED wiring is identical to the bench test.
     |---|---|---|---|---|---|---|---|---|---|---|---|---|
     | % | 0 | 5 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 |
 
-*   **Charging:** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads ≥4.5 V and the battery reads <4.15 V.
+*   **Charging:** `analogReadMilliVolts(35) * 2` is the panel voltage. The cells count as charging when the panel reads ≥3.8 V **and** is above the battery voltage, and the battery reads <4.15 V. While charging, the TP4056 pulls the panel down to just above the battery (for example 4.03 V panel and 3.93 V battery in sun), so a fixed 4.5 V threshold missed real charging. A dark panel reads about 0.3 V.
 *   **Status display:**
     *   **When it shows:** For 60 seconds after the BOOT button is pressed, and after first power-up. Timer and rain wakes leave it off.
     *   **Before deep sleep:** Send `SSD1306_DISPLAYOFF`.
@@ -230,8 +230,10 @@ Sensor and OLED wiring is identical to the bench test.
 **Reply (CrowPanel → node):**
 
 ```json
-{"cv":3,"gap":27.5,"int":15}
+{"cv":3,"gap":27.5,"int":15,"ch":1}
 ```
+
+`ch` is the CrowPanel's current Wi-Fi channel. The node switches to it for its next report, because a neighbouring channel still gets through, but more weakly.
 
 When a node update is queued, the reply also carries `"cmd":"update","size":812672,"md5":"<32 hex>"`.
 
@@ -253,7 +255,7 @@ When a node update is queued, the reply also carries `"cmd":"update","size":8126
 
 ## Admin Page (CrowPanel)
 
-Open `http://cistern.local:8080/`, or the CrowPanel's IP on port 8080. Log in as `admin` with `ADMIN_PASS` from the CrowPanel repo's `include/secrets.h`. The page needs no internet access.
+Open `http://192.168.194.113:8080/` (the CrowPanel's IP). `http://cistern.local:8080/` works only from the same subnet. Log in as `admin` with `ADMIN_PASS` from the CrowPanel repo's `include/secrets.h`. The page needs no internet access.
 
 *   **Status cards:**
     *   Tank: %, gallons, distance, sensor state.
