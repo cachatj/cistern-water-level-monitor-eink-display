@@ -318,8 +318,10 @@ void loadTrendDataFromSD() {
   }
   file.close();
   
-  // Populate our dashboard arrays
+  // Populate our dashboard arrays (zero first so cleared history doesn't linger)
   for (int i = 0; i < 7; i++) {
+    currentState.trend[i] = 0;
+    currentState.rain[i] = 0;
     if (dayHasData[i]) {
       currentState.trend[i] = latestPercent[i];
       // Store rainfall in hundredths of an inch (mm per tip is set on the admin page)
@@ -329,6 +331,20 @@ void loadTrendDataFromSD() {
     }
   }
   Serial.println("Trend data reloaded successfully.");
+}
+
+void drawDashboard(const DashboardState &s);
+
+void clearHistoryCsv() {
+  SD.remove(HISTORY_CSV_PATH);
+  ensureCsvHeader();
+  for (int i = 0; i < 7; i++) {
+    currentState.trend[i] = 0;
+    currentState.rain[i] = 0;
+  }
+  drawDashboard(currentState);
+  display.hibernate();
+  Serial.println("History CSV cleared to 0 rows.");
 }
 
 // ============================================================================
@@ -348,7 +364,7 @@ static const unsigned long WEATHER_RETRY_MS   = 5UL * 60UL * 1000UL;         // 
 static unsigned long lastWeatherAttemptMs = 0;
 static bool ntpStarted = false;
 static bool ntpSynced  = false;
-static const uint16_t WIFI_MTU_LIMIT = 1400;  // avoids cross-subnet 1500-byte MTU drops
+static const uint16_t WIFI_MTU_LIMIT = 640;   // <=640 B frames pass cleanly at -78 dBm and across subnets
 
 // Clamp active lwIP netif MTU so outbound TCP segments (/, /data.csv) stay <= 1400 B.
 static void clampWifiMtu() {
@@ -1087,7 +1103,8 @@ void setup()
 
   // Connect to Local Wi-Fi Router
   Serial.println("Connecting to Wi-Fi Network...");
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(WIFI_STA);
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
   WiFi.setSleep(false);  // keep radio awake so ESP-NOW packets and OTA chunks aren't dropped
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   

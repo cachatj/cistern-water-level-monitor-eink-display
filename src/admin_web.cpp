@@ -19,6 +19,7 @@
 #endif
 
 void loadTrendDataFromSD();  // main.cpp
+void clearHistoryCsv();      // main.cpp
 
 static WebServer server(8080);
 static bool restartPending = false;
@@ -51,7 +52,7 @@ static void handleRoot() {
   unsigned long lastProgress = millis();
   while (off < total && client.connected()) {
     size_t chunk = total - off;
-    if (chunk > 1360) chunk = 1360;
+    if (chunk > 576) chunk = 576;
     size_t written = client.write(reinterpret_cast<const uint8_t *>(ADMIN_PAGE_HTML + off), chunk);
     if (written > 0) {
       off += written;
@@ -134,7 +135,7 @@ static void handleCsv() {
   server.setContentLength(total);
   server.send(200, "text/csv", "");
   WiFiClient client = server.client();
-  uint8_t buf[1360];
+  uint8_t buf[576];
   size_t sent = 0;
   unsigned long lastProgress = millis();
   while (sent < total && client.connected()) {
@@ -235,6 +236,16 @@ static void handleHistoryDelete() {
     SD.remove("/history.new");
   }
   server.send(200, "application/json", "{\"removed\":" + String(removed) + ",\"kept\":" + String(kept) + "}");
+}
+
+static void handleHistoryClear() {
+  if (!requireAuth()) return;
+  if (SD.cardType() == CARD_NONE) {
+    server.send(500, "text/plain", "No microSD card");
+    return;
+  }
+  clearHistoryCsv();
+  server.send(200, "application/json", "{\"cleared\":true,\"rows\":0}");
 }
 
 // Download the queued node image (the node itself gets it over ESP-NOW).
@@ -366,6 +377,7 @@ void adminWebBegin() {
   server.on("/api/settings", HTTP_POST, handleSettings);
   server.on("/node.bin", HTTP_GET, handleNodeBin);
   server.on("/api/history/delete", HTTP_POST, handleHistoryDelete);
+  server.on("/api/history/clear",  HTTP_POST, handleHistoryClear);
   server.on("/api/node/firmware", HTTP_POST, handleNodeUploadDone, handleNodeUploadChunk);
   server.on("/api/node/cancel", HTTP_POST, handleCancelNodeUpdate);
   server.on("/api/update", HTTP_POST, handlePanelUploadDone, handlePanelUploadChunk);
