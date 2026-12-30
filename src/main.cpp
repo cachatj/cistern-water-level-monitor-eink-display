@@ -95,6 +95,9 @@ struct DataRecord {
   bool charging;
   int32_t seq;
   char node_fw[9];
+  float dist_min_cm;             // -1 when unavailable (legacy fw or no echo)
+  float dist_max_cm;             // -1 when unavailable
+  int8_t pings_good;             // -1 when unavailable
 };
 
 // ============================================================================
@@ -138,30 +141,62 @@ struct CisternHomeKitDevice : SpanAccessory {
 // ============================================================================
 static const char *CSV_HEADER =
     "measured_on,water_surface_dist_cm,estimated_gallons,cistern_percentage,battery_percentage,temp_c,rain_tips,"
-    "level_state,batt_v,solar_v,charging,seq,node_fw";
+    "level_state,batt_v,solar_v,charging,seq,node_fw,d_min,d_max,n_good";
+static const int CSV_EXPECTED_COMMAS = 15;  // 16 columns
 
-// Make sure the history file starts with the header row. FILE_APPEND creates a
-// missing file, so the header has to be checked for, not left to the open.
+// Make sure the history file has the latest header row and column count.
+// Historical rows written under an older schema are padded with empty (null)
+// trailing fields so every row has the same number of columns.
 void ensureCsvHeader() {
   if (SD.exists(HISTORY_CSV_PATH)) {
     File f = SD.open(HISTORY_CSV_PATH, FILE_READ);
-    bool hasHeader = f && f.read() == 'm';
-    if (f) f.close();
-    if (hasHeader) return;
-    // Rewrite with the header in front of the existing rows.
+    String firstLine;
+    if (f) {
+      firstLine = f.readStringUntil('\n');
+      firstLine.trim();
+      f.close();
+    }
+    if (firstLine == CSV_HEADER) return;
+
+    // Migrate in-place via /history.tmp; restore original if open fails.
     SD.remove("/history.tmp");
-    SD.rename(HISTORY_CSV_PATH, "/history.tmp");
+    if (!SD.rename(HISTORY_CSV_PATH, "/history.tmp")) {
+      Serial.println("CRITICAL: Failed to rename history CSV for migration!");
+      return;
+    }
     File in = SD.open("/history.tmp", FILE_READ);
     File out = SD.open(HISTORY_CSV_PATH, FILE_WRITE);
-    if (out) {
-      out.println(CSV_HEADER);
-      uint8_t buf[512];
-      while (in && in.available()) out.write(buf, in.read(buf, sizeof(buf)));
-      out.close();
+    if (!in || !out) {
+      if (in) in.close();
+      if (out) out.close();
+      SD.remove(HISTORY_CSV_PATH);
+      SD.rename("/history.tmp", HISTORY_CSV_PATH);
+      Serial.println("CRITICAL: Failed to open files during history CSV migration!");
+      return;
     }
-    if (in) in.close();
+    out.println(CSV_HEADER);
+    uint32_t migrated = 0;
+    while (in.available()) {
+      String line = in.readStringUntil('\n');
+      while (line.endsWith("\r") || line.endsWith("\n")) line.remove(line.length() - 1);
+      if (line.length() == 0) continue;
+      if (line.startsWith("measured_on,")) continue;  // skip previous header
+      int commas = 0;
+      for (size_t i = 0; i < line.length(); i++) {
+        if (line[i] == ',') commas++;
+      }
+      out.print(line);
+      while (commas < CSV_EXPECTED_COMMAS) {
+        out.print(',');
+        commas++;
+      }
+      out.print('\n');
+      migrated++;
+    }
+    out.close();
+    in.close();
     SD.remove("/history.tmp");
-    Serial.println("Added the header row to the history CSV.");
+    Serial.printf("Migrated history CSV to 16 columns (%lu historical rows padded).\n", (unsigned long)migrated);
     return;
   }
   File out = SD.open(HISTORY_CSV_PATH, FILE_WRITE);
@@ -199,7 +234,14 @@ void logDataToSD(const DataRecord &record) {
     file.print(",");
     file.print(record.seq);
     file.print(",");
-    file.println(record.node_fw);
+    file.print(record.node_fw);
+    file.print(",");
+    if (record.pings_good > 0 && record.dist_min_cm >= 0.0f) file.print(record.dist_min_cm, 1);
+    file.print(",");
+    if (record.pings_good > 0 && record.dist_max_cm >= 0.0f) file.print(record.dist_max_cm, 1);
+    file.print(",");
+    if (record.pings_good >= 0) file.print((int)record.pings_good);
+    file.println();
     file.close();
     Serial.println("Data successfully written to microSD CSV.");
   } else {
@@ -705,6 +747,9 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
     if (!deserializeJson(doc, pkt.json)) {
       const char *fw = doc["fw"] | "";
       const char *ota = doc["ota"] | "";
+  float distMin = doc["d_min"] | -1.0f;
+  float distMax = doc["d_max"] | -1.0f;
+  int pingsGood = doc["n_good"] | -1;
       if (strlen(fw) == 8 && strncmp(fw, settings.pendingMd5, 8) == 0) withUpdate = false;
       if (strncmp(ota, "fail", 4) == 0 && settings.pendingAttempts + 1 >= 3) withUpdate = false;
     }
@@ -745,6 +790,9 @@ void processPacket(const IncomingPacket &pkt) {
   const char *fw = doc["fw"] | "";
   uint32_t cv = doc["cv"] | 0;
   const char *ota = doc["ota"] | "";
+  float distMin = doc["d_min"] | -1.0f;
+  float distMax = doc["d_max"] | -1.0f;
+  int pingsGood = doc["n_good"] | -1;
 
   // Node status for the admin page
   time_t nowTime = time(nullptr);
@@ -828,6 +876,9 @@ void processPacket(const IncomingPacket &pkt) {
   rec.charging = charging;
   rec.seq = seq;
   strlcpy(rec.node_fw, fw, sizeof(rec.node_fw));
+  rec.dist_min_cm = distMin;
+  rec.dist_max_cm = distMax;
+  rec.pings_good = (int8_t)pingsGood;
   logDataToSD(rec);
 
   // Reload trend matrices from microSD

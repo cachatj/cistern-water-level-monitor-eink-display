@@ -139,7 +139,8 @@ async function loadCsv(){
   const r=await fetch('/data.csv');if(!r.ok){rows=[];return}
   let lines=(await r.text()).trim().split('\n');if(lines[0]&&lines[0].startsWith('measured_on'))lines=lines.slice(1);
   rows=lines.map(L=>{const c=L.split(',');return{t:+c[0]*1000,dist:+c[1],gal:+c[2],pct:+c[3],bpct:+c[4],tips:+c[6]||0,
-    state:c[7]!==undefined&&c[7]!==''?+c[7]:(+c[1]>=0?0:2),bv:c[8]?+c[8]:NaN,sv:c[9]?+c[9]:NaN,chg:c[10]==='1',seq:c[11]}})
+    state:c[7]!==undefined&&c[7]!==''?+c[7]:(+c[1]>=0?0:2),bv:c[8]?+c[8]:NaN,sv:c[9]?+c[9]:NaN,chg:c[10]==='1',seq:c[11],
+    dmin:c[13]?+c[13]:NaN,dmax:c[14]?+c[14]:NaN,ngood:c[15]!==undefined&&c[15]!==''?+c[15]:NaN}})
     .filter(r=>r.t>1e12);
 }
 
@@ -218,10 +219,10 @@ function render(){
   barChart($('#c-rain'),daily,[{key:'rain',name:'Rain',color:'var(--s1)'}],{fmt:v=>v.toFixed(2),tip:v=>v.toFixed(2)+' in',empty:'No rain in this range',label:'Rain per day in inches'});
   // Log table: newest first
   const last=rows.slice(-50).reverse();
-  $('#log').innerHTML='<tr><th>Time</th><th>Level</th><th>Gallons</th><th>Distance</th><th>Battery</th><th>Solar</th><th>Rain tips</th></tr>'+
+  $('#log').innerHTML='<tr><th>Time</th><th>Level</th><th>Gallons</th><th>Distance</th><th>Pings</th><th>Battery</th><th>Solar</th><th>Rain tips</th></tr>'+
     (last.length?last.map(r=>`<tr><td>${fmtT(r.t,true)}</td><td>${r.state===2?'no echo':r.pct+'%'}</td><td>${r.state===2?'–':r.gal}</td>
-    <td>${r.dist>=0?r.dist.toFixed(1)+' cm':(r.state===1?'full':'–')}</td><td>${r.bpct}%${r.bv>0?' · '+r.bv.toFixed(2)+' V':''}${r.chg?' ⚡':''}</td>
-    <td>${r.sv>=0?r.sv.toFixed(2)+' V':'–'}</td><td>${r.tips}</td></tr>`).join(''):'<tr><td colspan="7" style="text-align:center;color:var(--muted)">No readings logged yet</td></tr>');
+    <td>${r.dist>=0?r.dist.toFixed(1)+' cm':(r.state===1?'full':'–')}</td><td>${!isNaN(r.ngood)?(r.ngood>0&&!isNaN(r.dmin)?r.dmin.toFixed(1)+'–'+r.dmax.toFixed(1)+' ('+r.ngood+')':'0'):'–'}</td><td>${r.bpct}%${r.bv>0?' · '+r.bv.toFixed(2)+' V':''}${r.chg?' ⚡':''}</td>
+    <td>${r.sv>=0?r.sv.toFixed(2)+' V':'–'}</td><td>${r.tips}</td></tr>`).join(''):'<tr><td colspan="8" style="text-align:center;color:var(--muted)">No readings logged yet</td></tr>');
 }
 
 async function refresh(){try{await loadStatus()}catch(e){$('#updated').textContent='Status unavailable'}try{await loadCsv()}catch(e){}render()}

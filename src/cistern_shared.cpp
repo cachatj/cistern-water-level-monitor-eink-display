@@ -14,7 +14,7 @@ static size_t replyLen = 0, replyLenNoCmd = 0;
 void settingsLoad() {
   prefs.begin("cistern", true);
   settings.gapCm       = prefs.getFloat("gap", 27.5f);
-  settings.intervalMin = prefs.getUShort("int", 15);
+  settings.intervalMin = prefs.getUShort("int", 20);
   settings.capacityGal = prefs.getUInt("cap", 1600);
   settings.mmPerTip    = prefs.getFloat("mmtip", 0.3f);
   settings.configVer   = prefs.getUInt("cv", 1);
