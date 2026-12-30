@@ -31,8 +31,18 @@ struct NodeStatus {
   char lastJson[251];
 };
 
+// Cached 7-day weather forecast from Open-Meteo (ZIP 45778, Stewart OH).
+struct WeatherForecast {
+  bool valid;
+  uint32_t updatedEpoch;
+  int16_t wmo[7];        // WMO weather codes for today..+6d (-1 if unset)
+  uint8_t icons[7];      // 0=sun, 1=cloudy, 2=rain, 3=partly-cloudy, 4=snow
+  char dates[7][11];     // "YYYY-MM-DD"
+};
+
 extern Settings settings;
 extern NodeStatus nodeStatus;
+extern WeatherForecast weatherForecast;
 
 void settingsLoad();
 void settingsSave();

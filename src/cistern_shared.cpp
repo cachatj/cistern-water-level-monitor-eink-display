@@ -5,6 +5,7 @@
 
 Settings settings;
 NodeStatus nodeStatus = {};
+WeatherForecast weatherForecast = {false, 0, {-1,-1,-1,-1,-1,-1,-1}, {0,0,0,0,0,0,0}, {{0}}};
 
 static Preferences prefs;
 static portMUX_TYPE replyMux = portMUX_INITIALIZER_UNLOCKED;

@@ -91,6 +91,12 @@ static void handleStatus() {
     panel["sd_total_mb"] = (uint32_t)(SD.totalBytes() / (1024 * 1024));
     panel["sd_used_mb"] = (uint32_t)(SD.usedBytes() / (1024 * 1024));
   }
+  panel["weather_ok"] = weatherForecast.valid;
+  panel["weather_updated"] = weatherForecast.updatedEpoch;
+  if (weatherForecast.valid) {
+    JsonArray wmo = panel["forecast_wmo"].to<JsonArray>();
+    for (int i = 0; i < 7; i++) wmo.add(weatherForecast.wmo[i]);
+  }
 
   String out;
   serializeJson(doc, out);

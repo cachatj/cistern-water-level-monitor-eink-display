@@ -7,6 +7,7 @@
 #include <Fonts/FreeSansBold24pt7b.h>
 #include "secrets.h"
 #include <WiFi.h>
+#include <HTTPClient.h>
 #include <esp_now.h>
 #include <ArduinoJson.h>
 #include <SD.h>
@@ -56,9 +57,9 @@ struct DashboardState
   int batteryLevel;
   String status;         // "RISING" / "FALLING" / "STABLE"
   String updatedAt;      // pre-formatted clock time (e.g., "10:42 AM")
-  int trend[7];          // 0-100, oldest -> newest
-  int rain[7];           // rainfall in hundredths of an inch (in * 100)
-  uint8_t weather[7];    // 0=sun, 1=cloud-outline, 2=rain, 3=partly-cloudy
+  int trend[7];          // 0-100, oldest -> newest (past 7 days)
+  int rain[7];           // rainfall in hundredths of an inch (in * 100, past 7 days)
+  uint8_t weather[7];    // 7-day forecast (today..+6d): 0=sun, 1=cloudy, 2=rain, 3=partly-cloudy, 4=snow
   uint8_t levelState;    // 0=measured, 1=full (water in the sensor's blind zone), 2=sensor error
 };
 
@@ -323,18 +324,101 @@ void loadTrendDataFromSD() {
       const float INCHES_PER_TIP = settings.mmPerTip / 25.4f;
       float rainIn = dailyRainTips[i] * INCHES_PER_TIP;
       currentState.rain[i] = (int)lroundf(rainIn * 100.0f);
-
-      // Basic weather rule based on daily rainfall in inches
-      if (rainIn > 0.08f) {
-        currentState.weather[i] = 2; // Rain cloud
-      } else if (rainIn > 0.005f) {
-        currentState.weather[i] = 3; // Partly cloudy
-      } else {
-        currentState.weather[i] = 0; // Sun
-      }
     }
   }
   Serial.println("Trend data reloaded successfully.");
+}
+
+// ============================================================================
+// 7-Day Weather Forecast (Open-Meteo; exact coords in gitignored secrets.h)
+// ============================================================================
+#ifndef WEATHER_LAT
+#define WEATHER_LAT "39.335"
+#endif
+#ifndef WEATHER_LON
+#define WEATHER_LON "-81.895"
+#endif
+static const char *WEATHER_URL =
+    "http://api.open-meteo.com/v1/forecast?latitude=" WEATHER_LAT "&longitude=" WEATHER_LON
+    "&daily=weather_code&timezone=America%2FNew_York&forecast_days=7";
+static const unsigned long WEATHER_REFRESH_MS = 3UL * 60UL * 60UL * 1000UL;  // 3 hours
+static const unsigned long WEATHER_RETRY_MS   = 5UL * 60UL * 1000UL;         // 5 min on failure
+static unsigned long lastWeatherAttemptMs = 0;
+
+// Map WMO weather interpretation code -> icon id:
+// 0=sun, 1=cloudy, 2=rain, 3=partly-cloudy, 4=snow
+static uint8_t wmoToIcon(int code) {
+  if (code <= 1) return 0;                                          // Clear / mainly clear
+  if (code == 2) return 3;                                          // Partly cloudy
+  if (code == 3 || code == 45 || code == 48) return 1;              // Overcast / fog
+  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return 4; // Snow / snow showers
+  return 2;                                                         // Drizzle, rain, showers, thunderstorm
+}
+
+// Returns Mon=0 .. Sun=6 from "YYYY-MM-DD", or -1 on parse failure.
+static int dayOfWeekFromIso(const char *iso) {
+  int y = 0, m = 0, d = 0;
+  if (sscanf(iso, "%d-%d-%d", &y, &m, &d) != 3) return -1;
+  static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  if (m < 3) y -= 1;
+  int sun0 = (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+  return (sun0 + 6) % 7;  // convert Sun=0..Sat=6 -> Mon=0..Sun=6
+}
+
+// Fetch 7-day forecast for 45778. Returns true if icons/dates updated.
+static bool fetchWeatherForecast() {
+  lastWeatherAttemptMs = millis();
+  if (WiFi.status() != WL_CONNECTED) return false;
+
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  if (!http.begin(WEATHER_URL)) return false;
+
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    Serial.printf("Weather fetch failed: HTTP %d\n", code);
+    http.end();
+    return false;
+  }
+
+  String body = http.getString();
+  http.end();
+
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, body);
+  if (err) {
+    Serial.printf("Weather JSON error: %s\n", err.c_str());
+    return false;
+  }
+
+  JsonArray codes = doc["daily"]["weather_code"].as<JsonArray>();
+  JsonArray times = doc["daily"]["time"].as<JsonArray>();
+  if (codes.size() < 7 || times.size() < 7) {
+    Serial.println("Weather JSON missing 7-day daily arrays.");
+    return false;
+  }
+
+  bool changed = !weatherForecast.valid;
+  for (int i = 0; i < 7; i++) {
+    int16_t wmo = codes[i] | 0;
+    uint8_t icon = wmoToIcon(wmo);
+    const char *iso = times[i] | "";
+    if (weatherForecast.icons[i] != icon || strncmp(weatherForecast.dates[i], iso, 10) != 0) {
+      changed = true;
+    }
+    weatherForecast.wmo[i] = wmo;
+    weatherForecast.icons[i] = icon;
+    strlcpy(weatherForecast.dates[i], iso, sizeof(weatherForecast.dates[i]));
+    currentState.weather[i] = icon;
+  }
+  weatherForecast.valid = true;
+  weatherForecast.updatedEpoch = (uint32_t)time(nullptr);
+  Serial.printf("Weather updated (45778): [%d,%d,%d,%d,%d,%d,%d]\n",
+                weatherForecast.wmo[0], weatherForecast.wmo[1], weatherForecast.wmo[2],
+                weatherForecast.wmo[3], weatherForecast.wmo[4], weatherForecast.wmo[5],
+                weatherForecast.wmo[6]);
+  return changed;
 }
 
 // ============================================================================
@@ -396,6 +480,18 @@ static void drawRainCloud(int cx, int cy)
   }
 }
 
+static void drawSnowCloud(int cx, int cy)
+{
+  drawCloudOutline(cx, cy - 2);
+  const int sx[3] = {cx - 6, cx, cx + 6};
+  const int sy[3] = {cy + 9, cy + 11, cy + 9};
+  for (int i = 0; i < 3; i++)
+  {
+    display.drawLine(sx[i] - 2, sy[i], sx[i] + 2, sy[i], GxEPD_BLACK);
+    display.drawLine(sx[i], sy[i] - 2, sx[i], sy[i] + 2, GxEPD_BLACK);
+  }
+}
+
 static void drawWeatherIcon(uint8_t code, int cx, int cy)
 {
   switch (code)
@@ -412,6 +508,9 @@ static void drawWeatherIcon(uint8_t code, int cx, int cy)
   case 3:
     drawSun(cx - 5, cy - 3);
     drawCloudOutline(cx + 3, cy + 3);
+    break;
+  case 4:
+    drawSnowCloud(cx, cy);
     break;
   }
 }
@@ -539,11 +638,11 @@ void drawDashboard(const DashboardState &s)
     // ---------- DIVIDER ----------
     display.drawLine(474, 14, 474, 258, GxEPD_BLACK);
 
-    // ---------- RIGHT PANEL: Weather Row + 7-Day Chart (x = 486 .. 784) ----------
+    // ---------- RIGHT PANEL: 7-Day Forecast + Past 7-Day Chart (x = 486 .. 784) ----------
     const int rX0 = 486, rX1 = 784;
     const int rW = rX1 - rX0;
 
-    // Weather forecast titles
+    // 7-day forecast strip (Today -> +6 days for 45778)
     const char *days[7] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
 
     time_t nowTime = time(nullptr);
@@ -562,11 +661,21 @@ void drawDashboard(const DashboardState &s)
       int16_t bx, by;
       uint16_t bw, bh;
 
-      int dayIndex = (currentDayOfWeek - (6 - i) + 7) % 7;
+      int dayIndex = (weatherForecast.valid && weatherForecast.dates[i][0])
+                         ? dayOfWeekFromIso(weatherForecast.dates[i])
+                         : -1;
+      if (dayIndex < 0) dayIndex = (currentDayOfWeek + i) % 7;
       display.getTextBounds(days[dayIndex], 0, 0, &bx, &by, &bw, &bh);
       display.setCursor(ix - bw / 2 - bx, 54);
       display.print(days[dayIndex]);
+      if (i == 0) {
+        // Subtle underline marks Today (leftmost forecast slot)
+        display.fillRect(ix - bw / 2, 57, bw, 2, GxEPD_BLACK);
+      }
     }
+
+    // Thin divider separating upcoming 7-day forecast from past 7-day chart
+    display.drawLine(rX0, 62, rX1, 62, GxEPD_BLACK);
 
     // Chart frame
     const int gX0 = rX0 + 30;
@@ -628,7 +737,7 @@ void drawDashboard(const DashboardState &s)
     }
 
     display.setFont(&FreeSans9pt7b);
-    drawCenteredText("Level Trend & Rain (in)", rX0, rX1, gY1 + 19);
+    drawCenteredText("Past 7d Level & Rain (in)", rX0, rX1, gY1 + 19);
 
     // ---------- FOOTER DATA ----------
     // Center Column Footer
@@ -986,6 +1095,12 @@ void setup()
       strftime(bootTimeBuf, sizeof(bootTimeBuf), "%I:%M %p", &ntpTime);
       currentState.updatedAt = bootTimeBuf;
     }
+
+    // Fetch 7-day forecast for 45778 and refresh the display with it
+    if (fetchWeatherForecast()) {
+      drawDashboard(currentState);
+      display.hibernate();
+    }
   } else {
     Serial.println("\nWi-Fi timeout. Standard offline mode active.");
   }
@@ -1032,6 +1147,17 @@ void loop()
   }
 
   adminWebLoop();
+
+  // Periodic 7-day forecast refresh (every 3h, or retry after 5m on failure)
+  if (!transferring && !otaPendingStart && WiFi.status() == WL_CONNECTED) {
+    unsigned long waitMs = weatherForecast.valid ? WEATHER_REFRESH_MS : WEATHER_RETRY_MS;
+    if (lastWeatherAttemptMs == 0 || millis() - lastWeatherAttemptMs >= waitMs) {
+      if (fetchWeatherForecast()) {
+        drawDashboard(currentState);
+        display.hibernate();
+      }
+    }
+  }
 
   // The reply tells the node our channel; rebuild it if the router moves us.
   static uint8_t replyChannel = 0;
