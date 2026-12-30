@@ -344,6 +344,15 @@ static const char *WEATHER_URL =
 static const unsigned long WEATHER_REFRESH_MS = 3UL * 60UL * 60UL * 1000UL;  // 3 hours
 static const unsigned long WEATHER_RETRY_MS   = 5UL * 60UL * 1000UL;         // 5 min on failure
 static unsigned long lastWeatherAttemptMs = 0;
+static bool ntpStarted = false;
+static bool ntpSynced  = false;
+
+static void ensureNtpStarted() {
+  if (ntpStarted || WiFi.status() != WL_CONNECTED) return;
+  configTzTime("EST5EDT,M3.2.0,M11.1.0", "pool.ntp.org", "time.nist.gov", "time.google.com");
+  ntpStarted = true;
+  Serial.println("NTP sync started.");
+}
 
 // Map WMO weather interpretation code -> icon id:
 // 0=sun, 1=cloudy, 2=rain, 3=partly-cloudy, 4=snow
@@ -1078,8 +1087,8 @@ void setup()
   if (WiFi.status() == WL_CONNECTED) {
     Serial.println("\nWi-Fi Connected! IP: " + WiFi.localIP().toString());
     // Synchronize clock against NTP with Eastern Standard / Daylight timerules
-    configTzTime("EST5EDT,M3.2.0,M11.1.0", "pool.ntp.org", "time.nist.gov");
-    
+    ensureNtpStarted();
+
     // Wait brief interval to confirm NTP sync
     struct tm ntpTime;
     int syncChecks = 0;
@@ -1088,16 +1097,19 @@ void setup()
       Serial.println("Waiting for NTP sync...");
       syncChecks++;
     }
-    
+
     if (getLocalTime(&ntpTime)) {
+      ntpSynced = true;
       Serial.println("NTP Clock sync complete.");
       char bootTimeBuf[16];
       strftime(bootTimeBuf, sizeof(bootTimeBuf), "%I:%M %p", &ntpTime);
       currentState.updatedAt = bootTimeBuf;
+      loadTrendDataFromSD();
     }
 
     // Fetch 7-day forecast for 45778 and refresh the display with it
-    if (fetchWeatherForecast()) {
+    bool weatherChanged = fetchWeatherForecast();
+    if (ntpSynced || weatherChanged) {
       drawDashboard(currentState);
       display.hibernate();
     }
@@ -1148,8 +1160,27 @@ void loop()
 
   adminWebLoop();
 
-  // Periodic 7-day forecast refresh (every 3h, or retry after 5m on failure)
+  // Start NTP if Wi-Fi connected after setup() (e.g. via HomeSpan), and once
+  // the clock locks in, reload the 7-day trend chart & clear any "NTP Error".
   if (!transferring && !otaPendingStart && WiFi.status() == WL_CONNECTED) {
+    ensureNtpStarted();
+    if (!ntpSynced && time(nullptr) > 1700000000UL) {
+      ntpSynced = true;
+      struct tm timeInfo;
+      if (getLocalTime(&timeInfo)) {
+        char timeBuf[16];
+        strftime(timeBuf, sizeof(timeBuf), "%I:%M %p", &timeInfo);
+        if (currentState.updatedAt == "Waiting..." || currentState.updatedAt == "NTP Error") {
+          currentState.updatedAt = timeBuf;
+        }
+      }
+      loadTrendDataFromSD();
+      drawDashboard(currentState);
+      display.hibernate();
+      Serial.println("NTP Clock synced in background; dashboard refreshed.");
+    }
+
+    // Periodic 7-day forecast refresh (every 3h, or retry after 5m on failure)
     unsigned long waitMs = weatherForecast.valid ? WEATHER_REFRESH_MS : WEATHER_RETRY_MS;
     if (lastWeatherAttemptMs == 0 || millis() - lastWeatherAttemptMs >= waitMs) {
       if (fetchWeatherForecast()) {
