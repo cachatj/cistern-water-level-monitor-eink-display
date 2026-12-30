@@ -4,6 +4,7 @@
 #include "secrets.h"
 #include <WebServer.h>
 #include <WiFi.h>
+#include <lwip/netif.h>
 #include <SD.h>
 #include <Update.h>
 #include <MD5Builder.h>
@@ -82,6 +83,7 @@ static void handleStatus() {
   panel["ip"] = WiFi.localIP().toString();
   panel["rssi"] = WiFi.RSSI();
   panel["channel"] = WiFi.channel();
+  panel["mtu"] = netif_default ? (int)netif_default->mtu : 0;
   panel["uptime_s"] = millis() / 1000;
   panel["now"] = (uint32_t)time(nullptr);
   panel["heap_free"] = ESP.getFreeHeap();

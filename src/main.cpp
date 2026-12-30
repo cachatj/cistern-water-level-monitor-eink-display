@@ -8,6 +8,8 @@
 #include "secrets.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <lwip/netif.h>
+#include <lwip/tcpip.h>
 #include <esp_now.h>
 #include <ArduinoJson.h>
 #include <SD.h>
@@ -346,6 +348,18 @@ static const unsigned long WEATHER_RETRY_MS   = 5UL * 60UL * 1000UL;         // 
 static unsigned long lastWeatherAttemptMs = 0;
 static bool ntpStarted = false;
 static bool ntpSynced  = false;
+static const uint16_t WIFI_MTU_LIMIT = 1400;  // avoids cross-subnet 1500-byte MTU drops
+
+// Clamp active lwIP netif MTU so outbound TCP segments (/, /data.csv) stay <= 1400 B.
+static void clampWifiMtu() {
+  LOCK_TCPIP_CORE();
+  for (struct netif *n = netif_list; n != nullptr; n = n->next) {
+    if (n->mtu > WIFI_MTU_LIMIT) {
+      n->mtu = WIFI_MTU_LIMIT;
+    }
+  }
+  UNLOCK_TCPIP_CORE();
+}
 
 static void ensureNtpStarted() {
   if (ntpStarted || WiFi.status() != WL_CONNECTED) return;
@@ -1086,6 +1100,7 @@ void setup()
   
   if (WiFi.status() == WL_CONNECTED) {
     Serial.println("\nWi-Fi Connected! IP: " + WiFi.localIP().toString());
+    clampWifiMtu();
     // Synchronize clock against NTP with Eastern Standard / Daylight timerules
     ensureNtpStarted();
 
@@ -1163,6 +1178,7 @@ void loop()
   // Start NTP if Wi-Fi connected after setup() (e.g. via HomeSpan), and once
   // the clock locks in, reload the 7-day trend chart & clear any "NTP Error".
   if (!transferring && !otaPendingStart && WiFi.status() == WL_CONNECTED) {
+    clampWifiMtu();
     ensureNtpStarted();
     if (!ntpSynced && time(nullptr) > 1700000000UL) {
       ntpSynced = true;
