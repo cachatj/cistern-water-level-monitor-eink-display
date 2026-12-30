@@ -193,15 +193,24 @@ function barChart(el,data,series,o){
   el.firstChild.onmouseleave=hideTip;
 }
 
-// Water in/out: rolling median of 5, then book a change only once the level has
-// moved at least 1% from the last booked point. That ignores sensor noise but
-// still catches slow daily use.
+// Water in/out: 5-point rolling median + asymmetric deadband so dry-day
+// sensor/temp jitter never logs fake Water In:
+//   - Drops book Water Out at >= 2% (~32 gal).
+//   - Rises book Water In at >= 4% (~64 gal) when dry, or >= 2% within 6 h of rain.
 function flows(rs,cap){
   const good=rs.filter(r=>r.state!==2),med=[];
   for(let i=0;i<good.length;i++){const w=good.slice(Math.max(0,i-2),i+3).map(r=>r.pct).sort((a,b)=>a-b);med.push(w[Math.floor(w.length/2)])}
-  const byDay=new Map();let ref=med[0];
-  for(let i=1;i<good.length;i++){const d=med[i]-ref;if(Math.abs(d)<1)continue;
-    const k=new Date(good[i].t).toDateString(),e=byDay.get(k)||{in:0,out:0};if(d>0)e.in+=d/100*cap;else e.out+=-d/100*cap;byDay.set(k,e);ref=med[i]}
+  const byDay=new Map();if(!med.length)return byDay;
+  let ref=med[0];
+  for(let i=1;i<good.length;i++){
+    let r6=0;for(let j=i;j>=0&&good[i].t-good[j].t<=216e5;j--)r6+=good[j].tips||0;
+    const d=med[i]-ref,inMin=r6>0?2:4;
+    if(d>=inMin||d<=-2){
+      const k=new Date(good[i].t).toDateString(),e=byDay.get(k)||{in:0,out:0};
+      if(d>0)e.in+=d/100*cap;else e.out+=-d/100*cap;
+      byDay.set(k,e);ref=med[i];
+    }
+  }
   return byDay;
 }
 function dayList(t0,t1){const out=[],d=new Date(t0);d.setHours(0,0,0,0);while(d.getTime()<=t1){out.push(new Date(d));d.setDate(d.getDate()+1)}return out}
