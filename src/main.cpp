@@ -687,6 +687,7 @@ struct ChunkRequest {
 static QueueHandle_t chunkQueue = nullptr;
 static File otaFile;
 static unsigned long otaLastRequest = 0;
+static volatile unsigned long otaOfferAt = 0;
 
 static void addPeerIfNeeded(const uint8_t *mac) {
   if (esp_now_is_peer_exist(mac)) return;
@@ -747,9 +748,6 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
     if (!deserializeJson(doc, pkt.json)) {
       const char *fw = doc["fw"] | "";
       const char *ota = doc["ota"] | "";
-  float distMin = doc["d_min"] | -1.0f;
-  float distMax = doc["d_max"] | -1.0f;
-  int pingsGood = doc["n_good"] | -1;
       if (strlen(fw) == 8 && strncmp(fw, settings.pendingMd5, 8) == 0) withUpdate = false;
       if (strncmp(ota, "fail", 4) == 0 && settings.pendingAttempts + 1 >= 3) withUpdate = false;
     }
@@ -759,6 +757,7 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
   char reply[250];
   size_t rlen = copyReply(reply, sizeof(reply), withUpdate);
   if (rlen) esp_now_send(mac_addr, (const uint8_t *)reply, rlen);
+  if (withUpdate) otaOfferAt = millis();
 
   if (packetQueue) xQueueSend(packetQueue, &pkt, 0);
 }
@@ -957,10 +956,11 @@ void setup()
   // Connect to Local Wi-Fi Router
   Serial.println("Connecting to Wi-Fi Network...");
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);  // keep radio awake so ESP-NOW packets and OTA chunks aren't dropped
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   
   int wifiAttempts = 0;
-  while (WiFi.status() != WL_CONNECTED && wifiAttempts < 20) {
+  while (WiFi.status() != WL_CONNECTED && wifiAttempts < 40) {
     delay(500);
     Serial.print(".");
     wifiAttempts++;
@@ -990,8 +990,9 @@ void setup()
     Serial.println("\nWi-Fi timeout. Standard offline mode active.");
   }
 
-  // Admin page (port 8080) and the node's reply, which carries this board's IP
-  if (WiFi.status() == WL_CONNECTED) adminWebBegin();
+  // Always start the admin web server (port 8080); even if Wi-Fi finishes
+  // connecting via HomeSpan a few seconds later, the socket binds on 0.0.0.0.
+  adminWebBegin();
   rebuildReply();
 
   // Set up ESP-NOW Receiver
@@ -1009,6 +1010,7 @@ void setup()
   homeSpan.setHostNameSuffix("");       // mDNS name: cistern.local
   homeSpan.enableOTA(ADMIN_PASS);       // pio run -e ota -t upload
   homeSpan.begin(Category::Sensors, "Cistern Gateway", "cistern");
+  WiFi.setSleep(false);
   new CisternHomeKitDevice();
 }
 
@@ -1019,9 +1021,15 @@ void loop()
   while (chunkQueue && xQueueReceive(chunkQueue, &creq, 0) == pdTRUE) serveChunk(creq);
   bool transferring = otaFile && millis() - otaLastRequest < 3000;
   if (otaFile && !transferring) otaFile.close();  // idle: transfer over or abandoned
+  bool otaPendingStart = otaOfferAt && (millis() - otaOfferAt < 5000);
+  if (otaOfferAt && !otaPendingStart) otaOfferAt = 0;
 
+  // Defer slow SD + e-paper work while an ESP-NOW OTA is starting or running
+  // so chunk requests are answered within milliseconds instead of timing out.
   IncomingPacket pkt;
-  if (packetQueue && xQueueReceive(packetQueue, &pkt, 0) == pdTRUE) processPacket(pkt);
+  if (!transferring && !otaPendingStart && packetQueue && xQueueReceive(packetQueue, &pkt, 0) == pdTRUE) {
+    processPacket(pkt);
+  }
 
   adminWebLoop();
 
