@@ -43,7 +43,24 @@ static bool imageHeaderOk(const uint8_t *buf, size_t len, uint16_t chipId) {
 // ---- Pages and data ---------------------------------------------------------
 static void handleRoot() {
   if (!requireAuth()) return;
-  server.send_P(200, "text/html", ADMIN_PAGE_HTML);
+  const size_t total = strlen_P(ADMIN_PAGE_HTML);
+  server.setContentLength(total);
+  server.send(200, "text/html", "");
+  WiFiClient client = server.client();
+  size_t off = 0;
+  unsigned long lastProgress = millis();
+  while (off < total && client.connected()) {
+    size_t chunk = total - off;
+    if (chunk > 1360) chunk = 1360;
+    size_t written = client.write(reinterpret_cast<const uint8_t *>(ADMIN_PAGE_HTML + off), chunk);
+    if (written > 0) {
+      off += written;
+      lastProgress = millis();
+    } else if (millis() - lastProgress > 10000) {
+      break;
+    }
+    yield();
+  }
 }
 
 static void handleStatus() {
@@ -112,8 +129,31 @@ static void handleCsv() {
     server.send(404, "text/plain", "No history on the microSD card yet");
     return;
   }
+  const size_t total = f.size();
   server.sendHeader("Content-Disposition", "attachment; filename=\"cistern_history.csv\"");
-  server.streamFile(f, "text/csv");
+  server.setContentLength(total);
+  server.send(200, "text/csv", "");
+  WiFiClient client = server.client();
+  uint8_t buf[1360];
+  size_t sent = 0;
+  unsigned long lastProgress = millis();
+  while (sent < total && client.connected()) {
+    size_t n = f.read(buf, sizeof(buf));
+    if (n == 0) break;
+    size_t off = 0;
+    while (off < n && client.connected()) {
+      size_t w = client.write(buf + off, n - off);
+      if (w > 0) {
+        off += w;
+        sent += w;
+        lastProgress = millis();
+      } else if (millis() - lastProgress > 10000) {
+        break;
+      }
+      yield();
+    }
+    if (off < n) break;
+  }
   f.close();
 }
 
